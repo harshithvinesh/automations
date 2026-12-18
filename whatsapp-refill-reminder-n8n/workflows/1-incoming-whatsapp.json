@@ -1,0 +1,708 @@
+{
+  "name": "Refill reminder · 1. Incoming WhatsApp",
+  "nodes": [
+    {
+      "id": "n1",
+      "name": "Meta checks the webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "whatsapp",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "wa-verify"
+    },
+    {
+      "id": "n2",
+      "name": "Check verify token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Meta's one-time check when you save the webhook: answer with the challenge only if the verify token matches.\nconst q = $input.first().json.query || {};\nconst ok = q['hub.mode'] === 'subscribe' && !!$env.WHATSAPP_VERIFY_TOKEN && q['hub.verify_token'] === $env.WHATSAPP_VERIFY_TOKEN;\nreturn [{ json: { ok, body: ok ? String(q['hub.challenge'] || '') : 'forbidden' } }];\n"
+      }
+    },
+    {
+      "id": "n3",
+      "name": "Answer Meta",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.body }}",
+        "options": {
+          "responseCode": "={{ $json.ok ? 200 : 403 }}"
+        }
+      }
+    },
+    {
+      "id": "n4",
+      "name": "WhatsApp message in",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        140
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "wa-in"
+    },
+    {
+      "id": "n5",
+      "name": "Check signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        140
+      ],
+      "parameters": {
+        "jsCode": "// Accept only calls signed by Meta, then list the new messages (WhatsApp sometimes sends the same one twice).\nconst crypto = require('crypto');\nconst secret = $env.WHATSAPP_APP_SECRET || '';\nconst raw = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst got = String(($input.first().json.headers || {})['x-hub-signature-256'] || '');\nconst want = 'sha256=' + crypto.createHmac('sha256', secret).update(raw).digest('hex');\nif (!secret || got.length !== want.length || !crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want))) {\n  return []; // not from Meta: ignore it\n}\nlet body;\ntry { body = JSON.parse(raw.toString('utf8')); } catch (e) { return []; }\n\nconst memory = $getWorkflowStaticData('global');\nmemory.seen = memory.seen || [];\nconst items = [];\nfor (const entry of body.entry || []) {\n  for (const change of entry.changes || []) {\n    const v = change.value || {};\n    const names = Object.fromEntries((v.contacts || []).map((c) => [c.wa_id, (c.profile || {}).name || '']));\n    for (const msg of v.messages || []) {\n      if (memory.seen.includes(msg.id)) continue;\n      memory.seen.push(msg.id);\n      items.push({ json: { msg, name: names[msg.from] || '' } });\n    }\n  }\n}\nmemory.seen = memory.seen.slice(-500);\nreturn items;\n"
+      }
+    },
+    {
+      "id": "n6",
+      "name": "Read customers",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        520,
+        140
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Customers",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "n7",
+      "name": "Read medicines",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Medicines",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "n8",
+      "name": "Decide",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (build.mjs puts this at the top of every Code node) ----\nconst STORE = $env.STORE_NAME || 'Sharma Medicos';\nconst LEAD_DAYS = 3;\nconst MAX_SNOOZES = 2;\nconst ACTIVE = ['reminder_set', 'reminder_sent', 'escalated', 'at_risk'];\nconst YES = 'REFILL_YES', LATER = 'REFILL_LATER', TALK = 'REFILL_TALK', CONSENT = 'CONSENT_YES';\nconst REMINDER_BUTTONS = [[YES, 'Yes, send'], [LATER, 'In 2 days'], [TALK, 'Talk to pharmacist']];\nconst NOW = $env.NOW_OVERRIDE ? new Date($env.NOW_OVERRIDE) : new Date();\nconst nowIso = NOW.toISOString();\nconst DAY = 864e5;\n\n// Dates are 'YYYY-MM-DD' strings in India time.\nconst todayIst = () => new Date(NOW.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10);\nconst addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);\nconst fmt = (d) => { const x = new Date(d + 'T00:00:00Z'); return `${x.getUTCDate()} ${x.toLocaleString('en', { month: 'short', timeZone: 'UTC' })}`; };\nconst inr = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');\n\n// '1-0-1' -> 2, '1/2-0-1' -> 1.5. Anything else ('SOS', 'as directed') -> null, so a person sets the days.\nfunction dosesPerDay(pattern) {\n  const parts = String(pattern || '').trim().split('-');\n  if (parts.length !== 3) return null;\n  let total = 0;\n  for (const p of parts.map((s) => s.trim())) {\n    let m;\n    if ((m = p.match(/^(\\d+)\\/(\\d+)$/)) && Number(m[2]) > 0) total += Number(m[1]) / Number(m[2]);\n    else if (/^\\d+(\\.\\d+)?$/.test(p)) total += Number(p);\n    else return null;\n  }\n  return total || null;\n}\n\n// Returns [lastDose, remindOn]. carryFrom: the last dose of stock the customer still has (early refill).\nfunction plan(dispensedOn, daysSupply, carryFrom) {\n  const start = carryFrom && carryFrom >= dispensedOn ? addDays(carryFrom, 1) : dispensedOn;\n  const last = addDays(start, daysSupply - 1);\n  const remind = addDays(last, -LEAD_DAYS);\n  return [last, remind < dispensedOn ? dispensedOn : remind];\n}\n\n// WhatsApp only allows free-form messages within 24 hours of the customer's last message.\nconst inWindow = (c) => !!(c && c.last_inbound_at) && NOW - Date.parse(c.last_inbound_at) < DAY;\n\n// Rows from a Google Sheets \"read\" node; an empty tab gives one empty item, which is dropped here.\nconst rows = (node, key) => $(node).all().map((i) => ({ ...i.json })).filter((r) => r[key] !== undefined && r[key] !== '')\n  .map((r) => { delete r.row_number; return r; });\nconst id = (prefix) => prefix + NOW.getTime().toString(36) + Math.random().toString(36).slice(2, 6);\n\nconst out = { messages: [], customers: {}, orders: {}, medicines: {}, toCall: [] };\nconst text = (to, body) => out.messages.push({ messaging_product: 'whatsapp', to, type: 'text', text: { body } });\nconst buttons = (to, body, btns) => out.messages.push({ messaging_product: 'whatsapp', to, type: 'interactive',\n  interactive: { type: 'button', body: { text: body }, action: { buttons: btns.map(([i, t]) => ({ type: 'reply', reply: { id: i, title: t } })) } } });\nconst call = (c, reason, detail = '') => out.toCall.push({ phone: c.phone, name: c.name || '', reason, detail, created_at: nowIso, done: '' });\nconst save = { customer: (c) => (out.customers[c.phone] = c), order: (o) => (out.orders[o.order_id] = o), med: (m) => (out.medicines[m.med_id] = m) };\nconst result = () => [{ json: { messages: out.messages, customers: Object.values(out.customers), orders: Object.values(out.orders),\n  medicines: Object.values(out.medicines), toCall: out.toCall } }];\n// ---- end of shared helpers ----\n\n// What to do with each new WhatsApp message. Writes go out through the nodes after this one.\nconst HEALTH = /\\b(pain|side.?effects?|allerg\\w*|dizz\\w*|emergency|doctor|vomit\\w*|breath\\w*|chest|fever|bleed\\w*|rash|swell\\w*|faint\\w*|dard|chakkar|ulti|bukhar)\\b/i;\nconst CONSENT_TEXT = `Hi, thanks for contacting ${STORE}. May we send your order updates and refill reminders here? ` +\n  'We only keep your name, number, medicines and dates. Reply STOP any time to stop.';\nconst HEALTH_TEXT = 'Thank you. We have passed this to our pharmacist, who will reply or call you shortly. ' +\n  'We cannot give medical advice here. If it is urgent, please contact a doctor or call 112.';\nconst base = String($env.WEBHOOK_URL || '').replace(/\\/?$/, '/');\n\nconst customers = new Map(rows('Read customers', 'phone').map((r) => [String(r.phone), r]));\nconst meds = rows('Read medicines', 'med_id');\nconst mine = (phone, statuses) => meds.filter((m) => String(m.phone) === phone && statuses.includes(m.status));\n\nfor (const { json: { msg, name } } of $('Check signature').all()) {\n  const phone = String(msg.from);\n  const c = customers.get(phone) || { phone, name: '', consent_at: '', opted_out: '', last_inbound_at: '' };\n  if (!c.name && name) c.name = name;\n  c.last_inbound_at = nowIso;\n  customers.set(phone, c);\n  save.customer(c);\n\n  const body = String((msg.text || {}).body || '').trim();\n  const word = body.toUpperCase();\n  const reply = msg.type === 'interactive' ? ((msg.interactive || {}).button_reply || {}).id\n    : msg.type === 'button' ? (msg.button || {}).payload : '';\n\n  if (word === 'STOP') {\n    c.opted_out = 'yes';\n    text(phone, `Done. ${STORE} will not message you again. Reply START if you change your mind.`);\n    continue;\n  }\n  if (c.opted_out) {\n    if (word === 'START') { c.opted_out = ''; c.consent_at = nowIso; text(phone, 'Welcome back. Reminders are on again.'); }\n    continue; // never message someone who said STOP\n  }\n  if (body && HEALTH.test(body)) {\n    call(c, 'health question', body.slice(0, 300));\n    text(phone, HEALTH_TEXT);\n    continue;\n  }\n  if (!c.consent_at) {\n    if (['YES', 'HAAN'].includes(word) || reply === CONSENT) {\n      c.consent_at = nowIso;\n      text(phone, 'Thank you. Please send a clear photo of your prescription.');\n    } else {\n      buttons(phone, CONSENT_TEXT, [[CONSENT, 'Yes, I agree']]);\n    }\n    continue;\n  }\n  if (msg.type === 'image') {\n    const mediaId = (msg.image || {}).id;\n    save.order({ order_id: id('R'), phone, name: c.name, kind: 'new', photo: `${base}webhook/photo?id=${mediaId}`, medicines: '',\n      status: 'Waiting', total: '', pharmacist: '', created_at: nowIso, processed: '' });\n    text(phone, 'Got your prescription. Our pharmacist will check it and message you with the total.');\n  } else if (reply === YES) {\n    const again = mine(phone, ACTIVE);\n    for (const m of again) { m.status = 'reorder'; save.med(m); }\n    // Pre-fill last time's medicines so the pharmacist only checks them.\n    const medicines = again.map((m) => [m.drug, m.qty, m.dose, dosesPerDay(m.dose) ? '' : m.days].filter((x) => x !== '').join(', ')).join('\\n');\n    save.order({ order_id: id('R'), phone, name: c.name, kind: 'repeat', photo: '', medicines, status: 'Waiting', total: '',\n      pharmacist: '', created_at: nowIso, processed: '' });\n    text(phone, 'Thanks. Our pharmacist will check your repeat order and send you the total shortly.');\n  } else if (reply === LATER) {\n    const sent = mine(phone, ['reminder_sent']);\n    if (sent.length && Math.max(...sent.map((m) => Number(m.snoozes || 0))) >= MAX_SNOOZES) {\n      for (const m of sent) { m.status = 'escalated'; save.med(m); }\n      call(c, 'snoozed twice');\n      text(phone, 'No problem. Our pharmacist will give you a call.');\n    } else {\n      for (const m of sent) {\n        Object.assign(m, { status: 'reminder_set', remind_on: addDays(todayIst(), 2), snoozes: Number(m.snoozes || 0) + 1,\n          sent_on: '', followed_up: '' });\n        save.med(m);\n      }\n      text(phone, 'No problem. We will remind you again in 2 days.');\n    }\n  } else if (reply === TALK) {\n    call(c, 'talk to pharmacist');\n    text(phone, 'Our pharmacist will call you shortly.');\n  } else {\n    text(phone, 'To order, send a photo of your prescription. To stop messages, reply STOP.');\n  }\n}\nreturn result();\n"
+      }
+    },
+    {
+      "id": "n9",
+      "name": "Pharmacist opens photo",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        280
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "photo",
+        "authentication": "basicAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "wa-photo",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "",
+          "name": "Store login"
+        }
+      }
+    },
+    {
+      "id": "n10",
+      "name": "Check photo id",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        280
+      ],
+      "parameters": {
+        "jsCode": "// The photo link carries a WhatsApp media id. Only digits are allowed, so the link can't be used to ask Meta for anything else.\nconst mediaId = String(($input.first().json.query || {}).id || '');\nif (!/^\\d{5,30}$/.test(mediaId)) throw new Error('Not a photo id');\nreturn [{ json: { mediaId } }];\n"
+      }
+    },
+    {
+      "id": "n11",
+      "name": "Ask Meta for the photo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        520,
+        280
+      ],
+      "parameters": {
+        "url": "=https://graph.facebook.com/v26.0/{{ $json.mediaId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "WhatsApp token"
+        }
+      }
+    },
+    {
+      "id": "n12",
+      "name": "Download the photo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        780,
+        140
+      ],
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "WhatsApp token"
+        }
+      }
+    },
+    {
+      "id": "n13",
+      "name": "Show the photo",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1040,
+        140
+      ],
+      "parameters": {
+        "respondWith": "binary",
+        "options": {}
+      }
+    },
+    {
+      "id": "n14",
+      "name": "Customer rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.customers.map((r) => ({ json: r }));"
+      }
+    },
+    {
+      "id": "n15",
+      "name": "Save Customers",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1560,
+        0
+      ],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Customers",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "phone"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "n16",
+      "name": "Order rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        140
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.orders.map((r) => ({ json: r }));"
+      }
+    },
+    {
+      "id": "n17",
+      "name": "Save Orders",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1560,
+        140
+      ],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Orders",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "order_id"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "n18",
+      "name": "Medicine rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        280
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.medicines.map((r) => ({ json: r }));"
+      }
+    },
+    {
+      "id": "n19",
+      "name": "Save Medicines",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1560,
+        280
+      ],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Medicines",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "med_id"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "n20",
+      "name": "People to call",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        420
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.toCall.map((r) => ({ json: r }));"
+      }
+    },
+    {
+      "id": "n21",
+      "name": "Save To call",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1560,
+        420
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "To call",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "n22",
+      "name": "Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        560
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.messages.map((r) => ({ json: r }));"
+      }
+    },
+    {
+      "id": "n23",
+      "name": "Send WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1560,
+        560
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v26.0/{{ $env.WHATSAPP_PHONE_NUMBER_ID }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "WhatsApp token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Meta checks the webhook": {
+      "main": [
+        [
+          {
+            "node": "Check verify token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check verify token": {
+      "main": [
+        [
+          {
+            "node": "Answer Meta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp message in": {
+      "main": [
+        [
+          {
+            "node": "Check signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check signature": {
+      "main": [
+        [
+          {
+            "node": "Read customers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read customers": {
+      "main": [
+        [
+          {
+            "node": "Read medicines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read medicines": {
+      "main": [
+        [
+          {
+            "node": "Decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pharmacist opens photo": {
+      "main": [
+        [
+          {
+            "node": "Check photo id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check photo id": {
+      "main": [
+        [
+          {
+            "node": "Ask Meta for the photo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Meta for the photo": {
+      "main": [
+        [
+          {
+            "node": "Download the photo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download the photo": {
+      "main": [
+        [
+          {
+            "node": "Show the photo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide": {
+      "main": [
+        [
+          {
+            "node": "Customer rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Order rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Medicine rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "People to call",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer rows": {
+      "main": [
+        [
+          {
+            "node": "Save Customers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Order rows": {
+      "main": [
+        [
+          {
+            "node": "Save Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Medicine rows": {
+      "main": [
+        [
+          {
+            "node": "Save Medicines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "People to call": {
+      "main": [
+        [
+          {
+            "node": "Save To call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Messages": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

@@ -1,0 +1,514 @@
+{
+  "name": "Refill reminder · 2. Pharmacist approvals",
+  "nodes": [
+    {
+      "id": "n24",
+      "name": "Every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n25",
+      "name": "Read orders",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Orders",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "n26",
+      "name": "Read customers",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Customers",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "n27",
+      "name": "Read medicines",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Medicines",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "n28",
+      "name": "Approve",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (build.mjs puts this at the top of every Code node) ----\nconst STORE = $env.STORE_NAME || 'Sharma Medicos';\nconst LEAD_DAYS = 3;\nconst MAX_SNOOZES = 2;\nconst ACTIVE = ['reminder_set', 'reminder_sent', 'escalated', 'at_risk'];\nconst YES = 'REFILL_YES', LATER = 'REFILL_LATER', TALK = 'REFILL_TALK', CONSENT = 'CONSENT_YES';\nconst REMINDER_BUTTONS = [[YES, 'Yes, send'], [LATER, 'In 2 days'], [TALK, 'Talk to pharmacist']];\nconst NOW = $env.NOW_OVERRIDE ? new Date($env.NOW_OVERRIDE) : new Date();\nconst nowIso = NOW.toISOString();\nconst DAY = 864e5;\n\n// Dates are 'YYYY-MM-DD' strings in India time.\nconst todayIst = () => new Date(NOW.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10);\nconst addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);\nconst fmt = (d) => { const x = new Date(d + 'T00:00:00Z'); return `${x.getUTCDate()} ${x.toLocaleString('en', { month: 'short', timeZone: 'UTC' })}`; };\nconst inr = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');\n\n// '1-0-1' -> 2, '1/2-0-1' -> 1.5. Anything else ('SOS', 'as directed') -> null, so a person sets the days.\nfunction dosesPerDay(pattern) {\n  const parts = String(pattern || '').trim().split('-');\n  if (parts.length !== 3) return null;\n  let total = 0;\n  for (const p of parts.map((s) => s.trim())) {\n    let m;\n    if ((m = p.match(/^(\\d+)\\/(\\d+)$/)) && Number(m[2]) > 0) total += Number(m[1]) / Number(m[2]);\n    else if (/^\\d+(\\.\\d+)?$/.test(p)) total += Number(p);\n    else return null;\n  }\n  return total || null;\n}\n\n// Returns [lastDose, remindOn]. carryFrom: the last dose of stock the customer still has (early refill).\nfunction plan(dispensedOn, daysSupply, carryFrom) {\n  const start = carryFrom && carryFrom >= dispensedOn ? addDays(carryFrom, 1) : dispensedOn;\n  const last = addDays(start, daysSupply - 1);\n  const remind = addDays(last, -LEAD_DAYS);\n  return [last, remind < dispensedOn ? dispensedOn : remind];\n}\n\n// WhatsApp only allows free-form messages within 24 hours of the customer's last message.\nconst inWindow = (c) => !!(c && c.last_inbound_at) && NOW - Date.parse(c.last_inbound_at) < DAY;\n\n// Rows from a Google Sheets \"read\" node; an empty tab gives one empty item, which is dropped here.\nconst rows = (node, key) => $(node).all().map((i) => ({ ...i.json })).filter((r) => r[key] !== undefined && r[key] !== '')\n  .map((r) => { delete r.row_number; return r; });\nconst id = (prefix) => prefix + NOW.getTime().toString(36) + Math.random().toString(36).slice(2, 6);\n\nconst out = { messages: [], customers: {}, orders: {}, medicines: {}, toCall: [] };\nconst text = (to, body) => out.messages.push({ messaging_product: 'whatsapp', to, type: 'text', text: { body } });\nconst buttons = (to, body, btns) => out.messages.push({ messaging_product: 'whatsapp', to, type: 'interactive',\n  interactive: { type: 'button', body: { text: body }, action: { buttons: btns.map(([i, t]) => ({ type: 'reply', reply: { id: i, title: t } })) } } });\nconst call = (c, reason, detail = '') => out.toCall.push({ phone: c.phone, name: c.name || '', reason, detail, created_at: nowIso, done: '' });\nconst save = { customer: (c) => (out.customers[c.phone] = c), order: (o) => (out.orders[o.order_id] = o), med: (m) => (out.medicines[m.med_id] = m) };\nconst result = () => [{ json: { messages: out.messages, customers: Object.values(out.customers), orders: Object.values(out.orders),\n  medicines: Object.values(out.medicines), toCall: out.toCall } }];\n// ---- end of shared helpers ----\n\n// Orders the pharmacist marked Approved or Rejected in the sheet, and not handled yet.\nconst customers = new Map(rows('Read customers', 'phone').map((r) => [String(r.phone), r]));\nconst meds = rows('Read medicines', 'med_id');\nconst today = todayIst();\nconst tell = (c, body) => (inWindow(c) ? text(c.phone, body) : call(c, 'call customer', `Could not message (more than 24 h since they wrote): ${body.slice(0, 120)}`));\n\nfor (const o of rows('Read orders', 'order_id')) {\n  const status = String(o.status || '').trim().toLowerCase();\n  if (o.processed || !['approved', 'rejected'].includes(status)) continue;\n  const phone = String(o.phone);\n  const c = customers.get(phone) || { phone, name: o.name || '', last_inbound_at: '' };\n  const pharmacist = String(o.pharmacist || '').trim() || 'our pharmacist';\n  o.processed = nowIso;\n  save.order(o);\n\n  if (status === 'rejected') {\n    for (const m of meds.filter((m) => String(m.phone) === phone && m.status === 'reorder')) { m.status = 'reminder_set'; save.med(m); }\n    call(c, 'call customer', `Order ${o.order_id} rejected by ${pharmacist}.`);\n    tell(c, `${pharmacist}, our pharmacist, needs to check something with you and will call you shortly.`);\n    continue;\n  }\n\n  // The pharmacist types one medicine per line: \"name, qty, dose\" or \"name, qty, dose, days\" (days when the dose is SOS etc.).\n  const lines = [], bad = [];\n  for (const line of String(o.medicines || '').split(/[\\n;]/).map((l) => l.trim()).filter(Boolean)) {\n    const [drug, qty, dose = '', days = ''] = line.split(',').map((x) => x.trim());\n    if (drug && Number(qty) > 0) lines.push({ med_id: id('M'), order_id: o.order_id, phone, drug, qty: Number(qty), dose, days });\n    else bad.push(line);\n  }\n  if (!lines.length || bad.length) {\n    Object.assign(o, { processed: '', status: 'Waiting' });\n    call(c, 'fix medicines', `Order ${o.order_id}: write each medicine as \"name, qty, dose\", then set Approved again.` +\n      (bad.length ? ` Could not read: ${bad.join(' / ').slice(0, 150)}` : ''));\n    continue;\n  }\n\n  const reminders = [];\n  for (const m of lines) {\n    const per = dosesPerDay(m.dose);\n    const days = Number(m.days) > 0 ? Math.floor(Number(m.days)) : per ? Math.floor(Number(m.qty) / per) : 0;\n    const old = meds.filter((x) => String(x.phone) === phone && x.order_id !== o.order_id &&\n      String(x.drug).trim().toLowerCase() === String(m.drug).trim().toLowerCase() &&\n      ['reorder', ...ACTIVE].includes(x.status)).sort((a, b) => String(b.last_dose).localeCompare(String(a.last_dose)))[0];\n    if (old) { old.status = 'refilled'; save.med(old); }\n    Object.assign(m, { phone, dispensed_on: today, snoozes: 0, sent_on: '', followed_up: '' });\n    if (days > 0) {\n      const [last, remind] = plan(today, days, old && old.last_dose);\n      Object.assign(m, { days, last_dose: last, remind_on: remind, status: 'reminder_set' });\n      reminders.push(remind);\n    } else {\n      Object.assign(m, { last_dose: '', remind_on: '', status: 'no_reminder' }); // inhaler, drops, \"as needed\"\n    }\n    save.med(m);\n  }\n  // Anything from the last order the pharmacist did not dispense again (for example the doctor stopped it).\n  for (const m of meds.filter((m) => String(m.phone) === phone && m.status === 'reorder')) { m.status = 'stopped'; save.med(m); }\n\n  let body = `Verified by ${pharmacist}, our pharmacist.\\n\\n` + lines.map((m) => `• ${m.drug} × ${m.qty}`).join('\\n') +\n    `\\n\\nYour order total is ${inr(o.total)}.`;\n  if (reminders.length) body += ` We will remind you before they run out, around ${fmt(reminders.sort()[0])}.`;\n  tell(c, body);\n}\nreturn result();\n"
+      }
+    },
+    {
+      "id": "n29",
+      "name": "Customer rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.customers.map((r) => ({ json: r }));"
+      }
+    },
+    {
+      "id": "n30",
+      "name": "Save Customers",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1560,
+        0
+      ],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Customers",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "phone"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "n31",
+      "name": "Order rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        140
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.orders.map((r) => ({ json: r }));"
+      }
+    },
+    {
+      "id": "n32",
+      "name": "Save Orders",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1560,
+        140
+      ],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Orders",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "order_id"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "n33",
+      "name": "Medicine rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        280
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.medicines.map((r) => ({ json: r }));"
+      }
+    },
+    {
+      "id": "n34",
+      "name": "Save Medicines",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1560,
+        280
+      ],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Medicines",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "med_id"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "n35",
+      "name": "People to call",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        420
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.toCall.map((r) => ({ json: r }));"
+      }
+    },
+    {
+      "id": "n36",
+      "name": "Save To call",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1560,
+        420
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "To call",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "n37",
+      "name": "Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        560
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.messages.map((r) => ({ json: r }));"
+      }
+    },
+    {
+      "id": "n38",
+      "name": "Send WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1560,
+        560
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v26.0/{{ $env.WHATSAPP_PHONE_NUMBER_ID }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "WhatsApp token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every minute": {
+      "main": [
+        [
+          {
+            "node": "Read orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read orders": {
+      "main": [
+        [
+          {
+            "node": "Read customers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read customers": {
+      "main": [
+        [
+          {
+            "node": "Read medicines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read medicines": {
+      "main": [
+        [
+          {
+            "node": "Approve",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approve": {
+      "main": [
+        [
+          {
+            "node": "Customer rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Order rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Medicine rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "People to call",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer rows": {
+      "main": [
+        [
+          {
+            "node": "Save Customers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Order rows": {
+      "main": [
+        [
+          {
+            "node": "Save Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Medicine rows": {
+      "main": [
+        [
+          {
+            "node": "Save Medicines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "People to call": {
+      "main": [
+        [
+          {
+            "node": "Save To call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Messages": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}
