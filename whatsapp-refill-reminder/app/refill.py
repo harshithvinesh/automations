@@ -34,4 +34,5 @@ def plan(dispensed_on: date, days_supply: int, carry_from: date | None = None) -
     if carry_from and carry_from >= dispensed_on:
         start = carry_from + timedelta(days=1)
     last = start + timedelta(days=days_supply - 1)
-    return last, last - timedelta(days=LEAD_DAYS)
+    # A supply shorter than the lead time is reminded on the day it is dispensed, never before.
+    return last, max(last - timedelta(days=LEAD_DAYS), dispensed_on)

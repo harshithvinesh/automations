@@ -201,7 +201,7 @@ def order_page(order_id: int):
         f"<div class=row><label style='flex:3'>Medicine<input name=drug_{n} value='{escape(str(r['drug']))}'></label>"
         f"<label style='flex:1'>Qty<input name=qty_{n} inputmode=numeric value='{r['qty']}'></label>"
         f"<label style='flex:1'>Dose<input name=dose_{n} placeholder='1-0-1' value='{escape(str(r['dose']))}'></label>"
-        f"<label style='flex:1'>or days<input name=days_{n} inputmode=numeric value='{r['days']}'></label></div>"
+        f"<label style='flex:1'>Days (only if no dose)<input name=days_{n} inputmode=numeric value='{r['days']}'></label></div>"
         for n, r in enumerate(rows))
     photo = f"<img src='/media/{order_id}' alt='Prescription photo'>" if o["media_id"] else \
         "<p class=muted>Repeat order from a reminder. Check it against their last prescription.</p>"

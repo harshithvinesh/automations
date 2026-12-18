@@ -29,6 +29,10 @@ def test_early_refill_keeps_leftover_days():
     assert plan(date(2027, 1, 20), 30, carry_from=date(2027, 1, 9)) == (date(2027, 2, 18), date(2027, 2, 15))
 
 
+def test_short_supply_is_never_reminded_before_dispensing():
+    assert plan(date(2026, 12, 18), 2) == (date(2026, 12, 19), date(2026, 12, 18))
+
+
 def test_rupees():
     assert inr(900) == "₹900"
     assert inr(1284) == "₹1,284"
