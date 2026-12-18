@@ -1,5 +1,5 @@
 // Build one Gemini request per incoming message: the rules, the listings, this customer's chat so far, and the new message.
-// STOP / START, opted-out customers and message types we can't read are answered here without the AI (skip: true).
+// Voice notes are downloaded after this node (see add-voice.js). STOP / START, opted-out customers and message types we can't read are answered here without the AI (skip: true).
 const listings = rows('Read listings', 'project');
 const leads = Object.fromEntries(rows('Read leads', 'phone').map((l) => [String(l.phone), l]));
 const chats = rows('Read chats', 'phone');
@@ -28,10 +28,10 @@ Answer with JSON only, in exactly this shape:
  "intent": "question"|"book_visit"|"human"|"other",
  "visit": {"project": string, "day": "YYYY-MM-DD", "time": string} | null}`;
 
-const msgs = $input.all();
+const msgs = $('Check signature').all();
 const outItems = [];
 for (let i = 0; i < msgs.length; i++) {
-  const { msg, name } = $('Check signature').itemMatching(i).json;
+  const { msg, name } = msgs[i].json;
   const phone = String(msg.from);
   const lead = { ...(leads[phone] || {}), phone };
   const body = msg.type === 'text' ? String(msg.text?.body || '').trim() : '';
@@ -53,13 +53,9 @@ for (let i = 0; i < msgs.length; i++) {
   const all = chats.filter((c) => String(c.phone) === phone).sort((a, b) => String(a.at).localeCompare(String(b.at)));
   const history = all.slice(-HISTORY);
   const turn = { role: 'user', parts: [{ text: body || 'The customer sent this voice note. Understand it and reply.' }] };
-  if (msg.type === 'audio') {
-    const audio = await this.helpers.getBinaryDataBuffer(i, 'audio');
-    turn.parts.push({ inlineData: { mimeType: 'audio/ogg', data: audio.toString('base64') } });
-  }
   const known = Object.entries(lead).filter(([k, v]) => v !== '' && v != null && !['phone', 'summary', 'last_message_at', 'handed_over', 'opted_out'].includes(k));
   outItems.push({ json: {
-    ...base, skip: false, text: body || '[voice note]',
+    ...base, skip: false, text: body || '[voice note]', mediaId: msg.type === 'audio' ? String(msg.audio?.id || '') : '',
     customerTexts: [...all.filter((c) => c.from === 'customer').map((c) => String(c.text)), body],
     gemini: {
       systemInstruction: { parts: [{ text: system + (known.length ? `\n\nAlready known about this customer: ${JSON.stringify(Object.fromEntries(known))}` : '') }] },

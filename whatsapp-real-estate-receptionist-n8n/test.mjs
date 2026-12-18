@@ -33,7 +33,7 @@ async function arrive(msg, id = 'wamid.' + ++seq) {
   const sig = 'sha256=' + createHmac('sha256', 'secret').update(raw).digest('hex');
   return run('check-signature', { raw, $input: [{ json: { headers: { 'x-hub-signature-256': sig } } }] }, false);
 }
-const prepare = (msgs, binaries = []) => run('prepare', { 'Check signature': msgs, $input: msgs.map((m, i) => ({ json: m.json, binary: binaries[i] })) });
+const prepare = (msgs) => run('prepare', { 'Check signature': msgs });
 
 // ---- Task 1: helpers ----
 const { parseAi, numbersIn, checkReply, scoreLead, todayIst } = await helpers();
@@ -81,11 +81,16 @@ sheet.Chats.push(
   assert.ok(p.json.customerTexts.includes('Kokapet lo plot rate entha?') && p.json.customerTexts.includes('old 0'));
 }
 {
-  const [p] = await prepare(await arrive({ type: 'audio', audio: { id: '123', mime_type: 'audio/ogg; codecs=opus' } }), [{ audio: { fake: 'OggS' } }]);
-  const last = p.json.gemini.contents.at(-1);
+  const [p] = await prepare(await arrive({ type: 'audio', audio: { id: '123', mime_type: 'audio/ogg; codecs=opus' } }));
+  assert.equal(p.json.mediaId, '123', 'voice notes are downloaded after Prepare');
+  assert.equal(p.json.text, '[voice note]');
+  // The downloaded file is added to the request; Add voice note finds its Prepare item by pairing.
+  const [v] = await run('add-voice', { Prepare: [p], $input: [{ json: {}, binary: { audio: { fake: 'OggS' } } }] });
+  const last = v.json.gemini.contents.at(-1);
   assert.equal(last.parts.at(-1).inlineData.mimeType, 'audio/ogg');
   assert.equal(last.parts.at(-1).inlineData.data, Buffer.from('OggS').toString('base64'));
-  assert.equal(p.json.text, '[voice note]');
+  assert.deepEqual(v.pairedItem, { item: 0 });
+  assert.equal(v.json.phone, phone);
 }
 {
   const [p] = await prepare(await arrive({ type: 'sticker', sticker: { id: '9' } }));

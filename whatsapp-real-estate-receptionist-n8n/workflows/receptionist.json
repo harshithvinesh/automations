@@ -1,0 +1,815 @@
+{
+  "name": "Estate receptionist · WhatsApp AI",
+  "nodes": [
+    {
+      "id": "n1",
+      "name": "Meta checks the webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "estate",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "estate-verify"
+    },
+    {
+      "id": "n2",
+      "name": "Check verify token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Meta's one-time check when you save the webhook: answer with the challenge only if the verify token matches.\nconst q = $input.first().json.query || {};\nconst ok = q['hub.mode'] === 'subscribe' && !!$env.WHATSAPP_VERIFY_TOKEN && q['hub.verify_token'] === $env.WHATSAPP_VERIFY_TOKEN;\nreturn [{ json: { ok, body: ok ? String(q['hub.challenge'] || '') : 'forbidden' } }];\n"
+      }
+    },
+    {
+      "id": "n3",
+      "name": "Answer Meta",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.body }}",
+        "options": {
+          "responseCode": "={{ $json.ok ? 200 : 403 }}"
+        }
+      }
+    },
+    {
+      "id": "n4",
+      "name": "WhatsApp message in",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        140
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "estate",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "estate-in"
+    },
+    {
+      "id": "n5",
+      "name": "Check signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        140
+      ],
+      "parameters": {
+        "jsCode": "// Accept only calls signed by Meta, then list the new messages (WhatsApp sometimes sends the same one twice).\nconst crypto = require('crypto');\nconst secret = $env.WHATSAPP_APP_SECRET || '';\nconst raw = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst got = String(($input.first().json.headers || {})['x-hub-signature-256'] || '');\nconst want = 'sha256=' + crypto.createHmac('sha256', secret).update(raw).digest('hex');\nif (!secret || got.length !== want.length || !crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want))) {\n  return []; // not from Meta: ignore it\n}\nlet body;\ntry { body = JSON.parse(raw.toString('utf8')); } catch (e) { return []; }\n\nconst memory = $getWorkflowStaticData('global');\nmemory.seen = memory.seen || [];\nconst items = [];\nfor (const entry of body.entry || []) {\n  for (const change of entry.changes || []) {\n    const v = change.value || {};\n    const names = Object.fromEntries((v.contacts || []).map((c) => [c.wa_id, (c.profile || {}).name || '']));\n    for (const msg of v.messages || []) {\n      if (memory.seen.includes(msg.id)) continue;\n      memory.seen.push(msg.id);\n      items.push({ json: { msg, name: names[msg.from] || '' } });\n    }\n  }\n}\nmemory.seen = memory.seen.slice(-500);\nreturn items;\n"
+      }
+    },
+    {
+      "id": "n6",
+      "name": "Read listings",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        520,
+        140
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Listings",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "n7",
+      "name": "Read leads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Leads",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "n8",
+      "name": "Read chats",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1040,
+        0
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Chats",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "n9",
+      "name": "Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (build.mjs puts this at the top of every Code node) ----\nconst AGENCY = $env.AGENCY_NAME || 'Greenfield Plots (demo)';\nconst AGENT = $env.AGENT_NAME || 'Ravi';\nconst NOW = $env.NOW_OVERRIDE ? new Date($env.NOW_OVERRIDE) : new Date();\nconst nowIso = NOW.toISOString();\nconst HISTORY = 12;\nconst MAX_REPLY = 4000;\nconst FALLBACK = `Thanks! ${AGENT} from ${AGENCY} will reply shortly.`;\nconst CONFIRM = `Good question. ${AGENT} will confirm the exact details for you shortly.`;\n\nconst todayIst = () => new Date(NOW.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10);\n\n// Rows from a Google Sheets \"read\" node; an empty tab gives one empty item, which is dropped here.\nconst rows = (node, key) => $(node).all().map((i) => ({ ...i.json })).filter((r) => r[key] !== undefined && r[key] !== '')\n  .map((r) => { delete r.row_number; return r; });\n\n// The model is asked for JSON but may wrap it in ``` fences or add a sentence around it.\nfunction parseAi(text) {\n  const s = String(text ?? '');\n  const a = s.indexOf('{'), b = s.lastIndexOf('}');\n  if (a < 0 || b < a) return null;\n  try {\n    const j = JSON.parse(s.slice(a, b + 1));\n    return j && typeof j.reply === 'string' && j.reply.trim() ? j : null;\n  } catch (e) { return null; }\n}\n\n// Amounts of 1,000 or more, with Indian (60,00,000) or western (6,000,000) commas.\nconst numbersIn = (text) => (String(text ?? '').match(/\\d{1,3}(?:,\\d{2,3})+|\\d+/g) || [])\n  .map((x) => Number(x.replace(/,/g, ''))).filter((n) => n >= 1000);\n\nconst sizesOf = (l) => String(l.plot_sizes_sq_yd ?? '').split(/[^\\d.]+/).filter(Boolean).map(Number);\nconst available = (listings) => listings.filter((l) => String(l.status || '').toLowerCase() !== 'sold out');\n\n// Never invent a price: every amount must come from the sheet (a price, a size, or price × size) or from the customer.\nfunction checkReply(reply, listings, customerTexts) {\n  const allowed = new Set(customerTexts.flatMap(numbersIn));\n  for (const l of listings) {\n    const price = Number(String(l.price_per_sq_yd ?? '').replace(/,/g, ''));\n    allowed.add(price);\n    for (const s of sizesOf(l)) { allowed.add(s); allowed.add(Math.round(price * s)); }\n  }\n  const bad = numbersIn(reply).filter((n) => !allowed.has(n));\n  return { ok: bad.length === 0, bad };\n}\n\n// Simple rules, not the AI's opinion, so the agent can see why a lead is Hot.\nfunction scoreLead(lead, listings, visitBooked) {\n  if (visitBooked) return 'Hot';\n  const area = String(lead.area_wanted || '').toLowerCase();\n  const pool = available(listings).filter((l) => !area || String(l.area || '').toLowerCase().includes(area));\n  const cheapest = Math.min(...pool.flatMap((l) => sizesOf(l).map((s) => Number(l.price_per_sq_yd) * s)));\n  const budget = Number(lead.budget_rupees) || 0, months = Number(lead.timeline_months) || 0;\n  if (budget && budget >= cheapest && months && months <= 3) return 'Hot';\n  return budget || area || months ? 'Warm' : 'Cold';\n}\n\nconst out = { messages: [], leads: {}, chats: [], visits: [], alerts: [] };\nconst text = (to, body) => out.messages.push({ messaging_product: 'whatsapp', to, type: 'text', text: { body: String(body).slice(0, MAX_REPLY) } });\nconst alertAgent = (body) => { if ($env.AGENT_PHONE) text($env.AGENT_PHONE, body); out.alerts.push(body); };\nconst result = () => [{ json: { messages: out.messages, leads: Object.values(out.leads), chats: out.chats, visits: out.visits, alerts: out.alerts } }];\n// ---- end of shared helpers ----\n\n// Build one Gemini request per incoming message: the rules, the listings, this customer's chat so far, and the new message.\n// Voice notes are downloaded after this node (see add-voice.js). STOP / START, opted-out customers and message types we can't read are answered here without the AI (skip: true).\nconst listings = rows('Read listings', 'project');\nconst leads = Object.fromEntries(rows('Read leads', 'phone').map((l) => [String(l.phone), l]));\nconst chats = rows('Read chats', 'phone');\n\nconst table = listings.map((l) => [l.project, l.area, `sizes ${l.plot_sizes_sq_yd} sq yd`, `₹${l.price_per_sq_yd} per sq yd`,\n  l.approval, l.facing, l.amenities, l.location_link, l.photo_link, l.notes,\n  String(l.status || '').toLowerCase() === 'sold out' ? 'SOLD OUT' : 'available'].filter(Boolean).join(' | ')).join('\\n');\n\nconst system = `You are the WhatsApp receptionist for ${AGENCY}, a plot agency near Hyderabad. ${AGENT} is the agent.\nToday is ${todayIst()} (India time).\n\nListings (the only facts you know):\n${table}\n\nRules:\n- Answer only from the listings. Never invent a price, size, approval, discount, loan offer, legal opinion or return on investment. If something isn't in the listings, say ${AGENT} will confirm it.\n- Never offer or book a SOLD OUT project.\n- Reply in the customer's language: English, Hindi or Telugu, including Hindi or Telugu typed in English letters. Keep replies short and warm, like a polite office assistant. One question at a time, never a form.\n- Over the chat, find out: area wanted, budget, plot size, when they want to buy, loan or own funds.\n- To book a site visit, agree a project, a day (YYYY-MM-DD, today or later) and a time.\n- If they ask for a person or the agent, say ${AGENT} will call them.\n\nAnswer with JSON only, in exactly this shape:\n{\"reply\": string, \"language\": \"en\"|\"hi\"|\"te\",\n \"lead\": {\"name\": string, \"area_wanted\": string, \"budget_rupees\": number|null, \"plot_size_sq_yd\": number|null, \"timeline_months\": number|null, \"funding\": \"loan\"|\"own\"|\"\"},\n \"intent\": \"question\"|\"book_visit\"|\"human\"|\"other\",\n \"visit\": {\"project\": string, \"day\": \"YYYY-MM-DD\", \"time\": string} | null}`;\n\nconst msgs = $('Check signature').all();\nconst outItems = [];\nfor (let i = 0; i < msgs.length; i++) {\n  const { msg, name } = msgs[i].json;\n  const phone = String(msg.from);\n  const lead = { ...(leads[phone] || {}), phone };\n  const body = msg.type === 'text' ? String(msg.text?.body || '').trim() : '';\n  const word = body.toUpperCase();\n  const base = { phone, name: name || lead.name || '', lead, skip: true, direct: '' };\n\n  if (word === 'STOP') {\n    outItems.push({ json: { ...base, text: body, lead: { ...lead, opted_out: 'yes' },\n      direct: `Done, we won't message you again. Send START any time to chat with ${AGENCY}.` } });\n    continue;\n  }\n  if (lead.opted_out === 'yes' && word !== 'START') { outItems.push({ json: { ...base, text: body } }); continue; }\n  if (word === 'START') lead.opted_out = '';\n  if (!body && msg.type !== 'audio') {\n    outItems.push({ json: { ...base, text: `[${msg.type}]`, direct: 'Thanks! Could you type what you are looking for? Area, budget or plot size helps.' } });\n    continue;\n  }\n\n  const all = chats.filter((c) => String(c.phone) === phone).sort((a, b) => String(a.at).localeCompare(String(b.at)));\n  const history = all.slice(-HISTORY);\n  const turn = { role: 'user', parts: [{ text: body || 'The customer sent this voice note. Understand it and reply.' }] };\n  const known = Object.entries(lead).filter(([k, v]) => v !== '' && v != null && !['phone', 'summary', 'last_message_at', 'handed_over', 'opted_out'].includes(k));\n  outItems.push({ json: {\n    ...base, skip: false, text: body || '[voice note]', mediaId: msg.type === 'audio' ? String(msg.audio?.id || '') : '',\n    customerTexts: [...all.filter((c) => c.from === 'customer').map((c) => String(c.text)), body],\n    gemini: {\n      systemInstruction: { parts: [{ text: system + (known.length ? `\\n\\nAlready known about this customer: ${JSON.stringify(Object.fromEntries(known))}` : '') }] },\n      contents: [...history.map((c) => ({ role: c.from === 'bot' ? 'model' : 'user', parts: [{ text: String(c.text) }] })), turn],\n      generationConfig: { responseMimeType: 'application/json', temperature: 0.4 },\n    },\n  } });\n}\nreturn outItems;\n"
+      }
+    },
+    {
+      "id": "n10",
+      "name": "Needs the AI?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1560,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "Needs the AI?",
+              "leftValue": "={{ $json.skip }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n11",
+      "name": "Voice note?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1820,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "Voice note?",
+              "leftValue": "={{ $json.mediaId }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n12",
+      "name": "Ask Meta for the voice note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        2080,
+        0
+      ],
+      "parameters": {
+        "url": "=https://graph.facebook.com/v26.0/{{ $json.mediaId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "WhatsApp token"
+        }
+      }
+    },
+    {
+      "id": "n13",
+      "name": "Download voice note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        2340,
+        0
+      ],
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "audio"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "WhatsApp token"
+        }
+      }
+    },
+    {
+      "id": "n14",
+      "name": "Add voice note",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2600,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// After the voice note is downloaded: add the audio to that message's Gemini request (WhatsApp voice notes are Ogg Opus).\nconst items = $input.all();\nconst outItems = [];\nfor (let i = 0; i < items.length; i++) {\n  const p = $('Prepare').itemMatching(i).json;\n  const audio = await this.helpers.getBinaryDataBuffer(i, 'audio');\n  const contents = p.gemini.contents.slice(0, -1);\n  const last = p.gemini.contents.at(-1);\n  contents.push({ ...last, parts: [...last.parts, { inlineData: { mimeType: 'audio/ogg', data: audio.toString('base64') } }] });\n  outItems.push({ json: { ...p, gemini: { ...p.gemini, contents } }, pairedItem: { item: i } });\n}\nreturn outItems;\n"
+      }
+    },
+    {
+      "id": "n15",
+      "name": "Ask Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        2860,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $env.GEMINI_MODEL }}:generateContent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.gemini) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "n16",
+      "name": "Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3120,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (build.mjs puts this at the top of every Code node) ----\nconst AGENCY = $env.AGENCY_NAME || 'Greenfield Plots (demo)';\nconst AGENT = $env.AGENT_NAME || 'Ravi';\nconst NOW = $env.NOW_OVERRIDE ? new Date($env.NOW_OVERRIDE) : new Date();\nconst nowIso = NOW.toISOString();\nconst HISTORY = 12;\nconst MAX_REPLY = 4000;\nconst FALLBACK = `Thanks! ${AGENT} from ${AGENCY} will reply shortly.`;\nconst CONFIRM = `Good question. ${AGENT} will confirm the exact details for you shortly.`;\n\nconst todayIst = () => new Date(NOW.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10);\n\n// Rows from a Google Sheets \"read\" node; an empty tab gives one empty item, which is dropped here.\nconst rows = (node, key) => $(node).all().map((i) => ({ ...i.json })).filter((r) => r[key] !== undefined && r[key] !== '')\n  .map((r) => { delete r.row_number; return r; });\n\n// The model is asked for JSON but may wrap it in ``` fences or add a sentence around it.\nfunction parseAi(text) {\n  const s = String(text ?? '');\n  const a = s.indexOf('{'), b = s.lastIndexOf('}');\n  if (a < 0 || b < a) return null;\n  try {\n    const j = JSON.parse(s.slice(a, b + 1));\n    return j && typeof j.reply === 'string' && j.reply.trim() ? j : null;\n  } catch (e) { return null; }\n}\n\n// Amounts of 1,000 or more, with Indian (60,00,000) or western (6,000,000) commas.\nconst numbersIn = (text) => (String(text ?? '').match(/\\d{1,3}(?:,\\d{2,3})+|\\d+/g) || [])\n  .map((x) => Number(x.replace(/,/g, ''))).filter((n) => n >= 1000);\n\nconst sizesOf = (l) => String(l.plot_sizes_sq_yd ?? '').split(/[^\\d.]+/).filter(Boolean).map(Number);\nconst available = (listings) => listings.filter((l) => String(l.status || '').toLowerCase() !== 'sold out');\n\n// Never invent a price: every amount must come from the sheet (a price, a size, or price × size) or from the customer.\nfunction checkReply(reply, listings, customerTexts) {\n  const allowed = new Set(customerTexts.flatMap(numbersIn));\n  for (const l of listings) {\n    const price = Number(String(l.price_per_sq_yd ?? '').replace(/,/g, ''));\n    allowed.add(price);\n    for (const s of sizesOf(l)) { allowed.add(s); allowed.add(Math.round(price * s)); }\n  }\n  const bad = numbersIn(reply).filter((n) => !allowed.has(n));\n  return { ok: bad.length === 0, bad };\n}\n\n// Simple rules, not the AI's opinion, so the agent can see why a lead is Hot.\nfunction scoreLead(lead, listings, visitBooked) {\n  if (visitBooked) return 'Hot';\n  const area = String(lead.area_wanted || '').toLowerCase();\n  const pool = available(listings).filter((l) => !area || String(l.area || '').toLowerCase().includes(area));\n  const cheapest = Math.min(...pool.flatMap((l) => sizesOf(l).map((s) => Number(l.price_per_sq_yd) * s)));\n  const budget = Number(lead.budget_rupees) || 0, months = Number(lead.timeline_months) || 0;\n  if (budget && budget >= cheapest && months && months <= 3) return 'Hot';\n  return budget || area || months ? 'Warm' : 'Cold';\n}\n\nconst out = { messages: [], leads: {}, chats: [], visits: [], alerts: [] };\nconst text = (to, body) => out.messages.push({ messaging_product: 'whatsapp', to, type: 'text', text: { body: String(body).slice(0, MAX_REPLY) } });\nconst alertAgent = (body) => { if ($env.AGENT_PHONE) text($env.AGENT_PHONE, body); out.alerts.push(body); };\nconst result = () => [{ json: { messages: out.messages, leads: Object.values(out.leads), chats: out.chats, visits: out.visits, alerts: out.alerts } }];\n// ---- end of shared helpers ----\n\n// Check each AI answer before anything is sent, then reply, save the lead and chat, book visits and tell the agent.\n// Items arrive either straight from Prepare (skip: no AI needed) or as Gemini's response; each finds its Prepare item by pairing.\nconst listings = rows('Read listings', 'project');\nconst byName = (p) => listings.find((l) => String(l.project).toLowerCase() === String(p || '').trim().toLowerCase());\nconst lakh = (n) => (n ? `₹${Math.round(n / 1e5 * 10) / 10} L` : 'budget ?');\nconst LEAD_FIELDS = ['name', 'language', 'area_wanted', 'budget_rupees', 'plot_size_sq_yd', 'timeline_months', 'funding'];\n\nconst inputs = $input.all();\nfor (let i = 0; i < inputs.length; i++) {\n  const p = $('Prepare').itemMatching(i).json;\n  const phone = p.phone;\n  const lead = { ...p.lead, phone, name: p.lead.name || p.name || '' };\n  const chat = (from, text, sec = 0) => out.chats.push({ phone, at: new Date(NOW.getTime() + sec * 1000).toISOString(), from, text });\n  chat('customer', p.text);\n\n  if (p.skip) {\n    if (p.direct) { text(phone, p.direct); chat('bot', p.direct, 1); }\n    out.leads[phone] = { phone, opted_out: lead.opted_out || '', last_message_at: nowIso };\n    continue;\n  }\n\n  const g = inputs[i].json;\n  const a = g.error ? null : parseAi(g.candidates?.[0]?.content?.parts?.[0]?.text);\n  const events = [];\n  let reply;\n  if (!a) {\n    reply = FALLBACK;\n    events.push('AI unavailable, please reply yourself');\n  } else {\n    for (const k of LEAD_FIELDS) {\n      const v = k === 'language' ? a.language : a.lead?.[k];\n      if (v !== null && v !== undefined && v !== '') lead[k] = v;\n    }\n    reply = a.reply;\n    const check = checkReply(reply, listings, p.customerTexts || []);\n    if (!check.ok) {\n      reply = CONFIRM;\n      events.push(`Reply held back: ₹${check.bad.map((n) => n.toLocaleString('en-IN')).join(', ₹')} is not in Listings`);\n    }\n    if (a.intent === 'book_visit' && a.visit) {\n      const l = byName(a.visit.project);\n      const day = String(a.visit.day || '');\n      const why = !l ? `${a.visit.project} is not in Listings`\n        : available([l]).length === 0 ? `${l.project} is sold out`\n        : !/^\\d{4}-\\d{2}-\\d{2}$/.test(day) || day < todayIst() ? `the day \"${day}\" is not a future date` : '';\n      if (why) {\n        reply = `${AGENT} will confirm the visit with you shortly.`;\n        events.push(`Visit not booked: ${why}`);\n      } else {\n        out.visits.push({ phone, name: lead.name, project: l.project, day, time: String(a.visit.time || ''), booked_at: nowIso, status: 'booked' });\n        events.push(`Visit booked: ${l.project}, ${day}, ${a.visit.time}`);\n      }\n    }\n    if (a.intent === 'human') events.push('Wants to talk to a person');\n  }\n\n  const wasHot = p.lead.score === 'Hot';\n  const score = wasHot ? 'Hot' : scoreLead(lead, listings, out.visits.some((v) => v.phone === phone)); // once Hot, stays Hot\n  const summary = `${lead.area_wanted || 'area ?'} · ${lakh(Number(lead.budget_rupees))} · ${lead.timeline_months ? lead.timeline_months + ' months' : 'when ?'}`;\n  const newlyHot = score === 'Hot' && !wasHot && !events.some((e) => e.startsWith('Visit booked'));\n  if (newlyHot) events.push('Budget fits and buying soon');\n  if (events.length) {\n    alertAgent(`${score === 'Hot' ? '🔥 Hot lead' : '📞 Lead'}: ${lead.name || phone} (+${phone})\\n${summary}\\n${events.join('. ')}`);\n    lead.handed_over = 'yes';\n  }\n\n  text(phone, reply);\n  chat('bot', out.messages.findLast((m) => m.to === phone).text.body, 1);\n  out.leads[phone] = { ...lead, score, summary, last_message_at: nowIso };\n}\nreturn result();\n"
+      }
+    },
+    {
+      "id": "n17",
+      "name": "Lead rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3380,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.leads.map((r) => ({ json: r }));"
+      }
+    },
+    {
+      "id": "n18",
+      "name": "Save Leads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3640,
+        0
+      ],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Leads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "phone"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "n19",
+      "name": "Chat rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3380,
+        140
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.chats.map((r) => ({ json: r }));"
+      }
+    },
+    {
+      "id": "n20",
+      "name": "Save Chats",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3640,
+        140
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Chats",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "n21",
+      "name": "Visit rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3380,
+        280
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.visits.map((r) => ({ json: r }));"
+      }
+    },
+    {
+      "id": "n22",
+      "name": "Save Visits",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3640,
+        280
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Visits",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "n23",
+      "name": "Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3380,
+        420
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.messages.map((r) => ({ json: r }));"
+      }
+    },
+    {
+      "id": "n24",
+      "name": "Send WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        3640,
+        420
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v26.0/{{ $env.WHATSAPP_PHONE_NUMBER_ID }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "WhatsApp token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Meta checks the webhook": {
+      "main": [
+        [
+          {
+            "node": "Check verify token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check verify token": {
+      "main": [
+        [
+          {
+            "node": "Answer Meta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp message in": {
+      "main": [
+        [
+          {
+            "node": "Check signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check signature": {
+      "main": [
+        [
+          {
+            "node": "Read listings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read listings": {
+      "main": [
+        [
+          {
+            "node": "Read leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read leads": {
+      "main": [
+        [
+          {
+            "node": "Read chats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read chats": {
+      "main": [
+        [
+          {
+            "node": "Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare": {
+      "main": [
+        [
+          {
+            "node": "Needs the AI?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs the AI?": {
+      "main": [
+        [
+          {
+            "node": "Voice note?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Voice note?": {
+      "main": [
+        [
+          {
+            "node": "Ask Meta for the voice note",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ask Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Meta for the voice note": {
+      "main": [
+        [
+          {
+            "node": "Download voice note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download voice note": {
+      "main": [
+        [
+          {
+            "node": "Add voice note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add voice note": {
+      "main": [
+        [
+          {
+            "node": "Ask Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Gemini": {
+      "main": [
+        [
+          {
+            "node": "Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer": {
+      "main": [
+        [
+          {
+            "node": "Lead rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Chat rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Visit rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead rows": {
+      "main": [
+        [
+          {
+            "node": "Save Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat rows": {
+      "main": [
+        [
+          {
+            "node": "Save Chats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Visit rows": {
+      "main": [
+        [
+          {
+            "node": "Save Visits",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Messages": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}
