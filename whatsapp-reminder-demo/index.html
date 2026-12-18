@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Refill reminders · demo by Harshith Vinesh</title>
+<meta name="description" content="A clickable demo of WhatsApp refill reminders for a medical store.">
+<link rel="preconnect" href="https://api.fontshare.com">
+<link href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #f6f2ea; --card: #fffdf8; --ink: #1d2422; --muted: #66706c; --line: #ddd6c8;
+    --teal: #0f4c5c; --tomato: #e8553a; --green: #1f7a4d;
+    --wa-bg: #ece5dd; --wa-me: #d9fdd3; --wa-them: #ffffff; --wa-bar: #075e54;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 Satoshi, system-ui, sans-serif; overflow-x: clip; }
+  button { font: inherit; cursor: pointer; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 16px 48px; }
+  h1, h2 { font-family: "Instrument Serif", Georgia, serif; font-weight: 400; margin: 0; }
+  h1 { font-size: 48px; line-height: 1.05; }
+  h2 { font-size: 28px; line-height: 1.15; }
+  .small { font-size: 13px; color: var(--muted); }
+  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+  header p { margin: 8px 0 0; color: var(--muted); max-width: 560px; }
+  .lang { display: flex; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; }
+  .lang button { border: 0; background: none; padding: 8px 14px; color: var(--muted); }
+  .lang button[aria-pressed="true"] { background: var(--teal); color: #fff; }
+
+  nav.steps { display: flex; gap: 8px; margin: 0 0 20px; overflow-x: auto; padding-bottom: 4px; }
+  nav.steps button { flex: none; border: 1px solid var(--line); background: var(--card); border-radius: 99px; padding: 8px 16px; color: var(--muted); }
+  nav.steps button[aria-current="step"] { border-color: var(--teal); color: var(--teal); font-weight: 700; }
+
+  .stage { display: grid; grid-template-columns: 360px 1fr; gap: 28px; align-items: start; }
+  @media (max-width: 820px) { .stage { grid-template-columns: 1fr; } h1 { font-size: 40px; } }
+
+  /* phone */
+  .phone { width: 100%; max-width: 360px; margin: 0 auto; border-radius: 34px; background: #111; padding: 10px; box-shadow: 0 18px 40px rgba(0,0,0,.18); }
+  .screen { border-radius: 26px; overflow: hidden; background: var(--wa-bg); height: 620px; display: flex; flex-direction: column; }
+  .bar { background: var(--wa-bar); color: #fff; padding: 12px 14px; display: flex; align-items: center; gap: 10px; }
+  .bar .dp { width: 34px; height: 34px; border-radius: 50%; background: #fff; color: var(--wa-bar); display: grid; place-items: center; font-weight: 700; }
+  .bar b { display: block; line-height: 1.2; }
+  .bar span { font-size: 13px; opacity: .8; }
+  .chat { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 6px; scroll-behavior: smooth; }
+  .msg { max-width: 84%; padding: 7px 10px 6px; border-radius: 10px; font-size: 14.5px; line-height: 1.4; box-shadow: 0 1px 1px rgba(0,0,0,.08); animation: pop .25s ease-out; }
+  .msg.them { background: var(--wa-them); align-self: flex-start; border-top-left-radius: 2px; }
+  .msg.me { background: var(--wa-me); align-self: flex-end; border-top-right-radius: 2px; }
+  .msg time { display: block; text-align: right; font-size: 11px; color: #8a8f8c; margin-top: 2px; }
+  .msg ul { margin: 6px 0; padding-left: 18px; }
+  .day { align-self: center; background: #e1f2fb; color: #3b5a68; font-size: 12px; padding: 3px 10px; border-radius: 8px; margin: 6px 0; }
+  .btns { align-self: flex-start; display: flex; flex-direction: column; gap: 4px; width: 84%; }
+  .btns button { background: #fff; border: 0; border-radius: 10px; padding: 9px; color: #027eb5; font-weight: 500; box-shadow: 0 1px 1px rgba(0,0,0,.08); }
+  .btns button:disabled { color: #9aa3a0; cursor: default; }
+  .btns button.picked { color: var(--green); font-weight: 700; }
+  .rx { background: #fffef7; border: 1px solid #e4dcc4; border-radius: 6px; padding: 10px; font-family: "Instrument Serif", serif; font-size: 15px; transform: rotate(-1.5deg); }
+  .rx i { display: block; font-size: 12px; color: #777; font-style: normal; font-family: Satoshi, sans-serif; }
+  .typing { align-self: flex-start; background: #fff; border-radius: 10px; padding: 8px 12px; font-size: 13px; color: #8a8f8c; }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } }
+
+  /* right panel */
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 22px; }
+  .panel p { margin: 8px 0; }
+  .next { margin-top: 16px; background: var(--teal); color: #fff; border: 0; border-radius: 99px; padding: 11px 20px; font-weight: 700; }
+  .next[hidden] { display: none; }
+  .events { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; }
+  .events li { border-left: 3px solid var(--line); padding: 4px 0 4px 12px; animation: pop .25s ease-out; }
+  .events li.good { border-color: var(--green); }
+  .events li.bad { border-color: var(--tomato); }
+  .events li.staff { border-color: var(--teal); }
+  .loss { font-family: "Instrument Serif", serif; font-size: 48px; color: var(--tomato); line-height: 1; margin-top: 16px; }
+
+  /* owner screen */
+  .owner { display: grid; gap: 16px; }
+  .cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  @media (max-width: 820px) { .cols { grid-template-columns: 1fr; } }
+  .col { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+  .col h3 { margin: 0 0 8px; font-size: 16px; }
+  .col.alert { border-color: var(--tomato); }
+  .row { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14.5px; }
+  .row:first-of-type { border-top: 0; }
+  .tag { font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .tag.sent { color: var(--green); }
+  .calc { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 12px 0; }
+  @media (max-width: 820px) { .calc { grid-template-columns: 1fr; } }
+  .calc label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  .calc input { font: inherit; font-size: 16px; color: var(--ink); padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; width: 100%; }
+  .result { display: flex; gap: 28px; flex-wrap: wrap; }
+  .result b { display: block; font-family: "Instrument Serif", serif; font-weight: 400; font-size: 48px; line-height: 1; color: var(--teal); }
+
+  .safe { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 28px; }
+  @media (max-width: 820px) { .safe { grid-template-columns: 1fr; } }
+  .safe div { border-top: 2px solid var(--teal); padding-top: 8px; }
+  footer { margin-top: 36px; padding-top: 16px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  footer a { color: var(--teal); }
+  @media (prefers-reduced-motion: reduce) { .msg, .events li { animation: none; } .chat { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Never lose a regular patient again</h1>
+      <p>WhatsApp refill reminders for medical stores. Tap through what your customer sees, then what you see.</p>
+    </div>
+    <div class="lang" role="group" aria-label="Message language">
+      <button type="button" data-lang="en" aria-pressed="true">English</button>
+      <button type="button" data-lang="hi" aria-pressed="false">Hinglish</button>
+    </div>
+  </header>
+
+  <nav class="steps" aria-label="Demo steps">
+    <button type="button" data-scene="0">1 · Today, without it</button>
+    <button type="button" data-scene="1">2 · First order</button>
+    <button type="button" data-scene="2">3 · 6 Jan: the reminder</button>
+    <button type="button" data-scene="3">4 · Your screen</button>
+  </nav>
+
+  <main id="main"></main>
+
+  <section class="safe" aria-label="How it stays safe">
+    <div><b>Your pharmacist checks every order.</b><br><span class="small">The AI only reads the prescription. Nothing is packed until a pharmacist approves it.</span></div>
+    <div><b>No medical advice from the bot.</b><br><span class="small">Any health question goes straight to the pharmacist.</span></div>
+    <div><b>Only customers who said yes.</b><br><span class="small">They agree in the first chat, and STOP ends reminders at once.</span></div>
+  </section>
+
+  <footer>
+    <span><b>Harshith Vinesh</b> · websites and automations for local businesses</span>
+    <span class="small"><a href="https://harshith-vinesh.vercel.app">Portfolio</a> · <a href="mailto:harshithshiva28@gmail.com">harshithshiva28@gmail.com</a> · <a href="https://instagram.com/harshaag_25">@harshaag_25</a> · Names and amounts in this demo are made up.</span>
+  </footer>
+</div>
+
+<template id="t-chat">
+  <div class="stage">
+    <div class="phone" aria-label="WhatsApp chat preview">
+      <div class="screen">
+        <div class="bar"><div class="dp">SM</div><div><b>Sharma Medicos</b><span>business account</span></div></div>
+        <div class="chat" aria-live="polite"></div>
+      </div>
+    </div>
+    <div class="panel"></div>
+  </div>
+</template>
+
+<script>
+// ---------- refill math (from the guide) ----------
+const DAY = 864e5;
+const d = s => new Date(s + 'T00:00:00Z');
+const fmt = t => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+function refill(dispensedOn, qty, perDay, lead = 3) {
+  const days = qty / perDay;
+  const last = d(dispensedOn).getTime() + (days - 1) * DAY;
+  return { days, last, remind: last - lead * DAY };
+}
+const first = refill('2026-12-11', 30, 1);
+console.assert(fmt(first.last) === '9 Jan' && fmt(first.remind) === '6 Jan', 'refill math');
+// early refill on 6 Jan: leftover days carry over
+const nextLast = first.last + 30 * DAY, nextRemind = nextLast - 3 * DAY;
+console.assert(fmt(nextRemind) === '5 Feb', 'early refill math');
+
+// ---------- copy ----------
+const MEDS = {
+  en: ['Telmisartan 40 mg, 1 in the morning', 'Metformin 500 mg, morning and night', 'Thyroxine 50 mcg, 1 in the morning'],
+  hi: ['Telmisartan 40 mg, subah 1', 'Metformin 500 mg, subah aur raat', 'Thyroxine 50 mcg, subah 1'],
+};
+const list = l => '<ul>' + MEDS[l].map(m => `<li>${m}</li>`).join('') + '</ul>';
+const T = {
+  en: {
+    consent: 'Hi Rajesh, thanks for contacting Sharma Medicos. May we send your order updates and refill reminders here? Reply YES to agree.',
+    yes: 'YES',
+    read: l => `We read these medicines from your prescription:${list(l)}Is this correct?`,
+    confirm: 'Confirm', fix: 'Fix',
+    pay: 'Verified by Anil, our pharmacist. Your order total is ₹1,284.', payBtn: 'Pay by UPI', paid: 'Paid ₹1,284 by UPI ✓',
+    sent: `Your medicines are on the way. We will remind you before they run out, around ${fmt(first.remind)}.`,
+    remind: 'Hi Rajesh, your medicines (Telmisartan, Metformin, Thyroxine) will run out in about 3 days. Shall we send the same order again?',
+    again: 'Yes, send', later: 'In 2 days', talk: 'Talk to pharmacist',
+    repay: 'Anil has checked your repeat order. Total ₹1,284.',
+    resent: `Done. Your medicines are on the way. Next reminder around ${fmt(nextRemind)}.`,
+    snooze: 'No problem. We will remind you again in 2 days.',
+    health: 'Thank you. We have passed this to our pharmacist Anil, who will reply or call you shortly. We cannot give medical advice here.',
+  },
+  hi: {
+    consent: 'Namaste Rajesh ji, Sharma Medicos mein aapka swagat hai. Kya hum aapko order updates aur refill reminders yahin bhej sakte hain? Agree karne ke liye YES likhein.',
+    yes: 'YES',
+    read: l => `Humne aapki parchi se ye dawaiyan padhi hain:${list(l)}Kya ye sahi hain?`,
+    confirm: 'Confirm', fix: 'Fix',
+    pay: 'Anil (pharmacist) ne verify kar diya. Aapka total ₹1,284 hai.', payBtn: 'UPI se pay karein', paid: '₹1,284 UPI se pay kiya ✓',
+    sent: `Aapki dawai aa rahi hai. Dawai khatam hone se pehle hum yaad dilayenge, lagbhag ${fmt(first.remind)} ko.`,
+    remind: 'Rajesh ji, aapki dawai (Telmisartan, Metformin, Thyroxine) lagbhag 3 din mein khatam hogi. Kya wahi order bhej dein?',
+    again: 'Haan, bhej do', later: '2 din baad', talk: 'Pharmacist se baat',
+    repay: 'Anil ne aapka repeat order check kar liya. Total ₹1,284.',
+    resent: `Ho gaya. Dawai aa rahi hai. Agla reminder lagbhag ${fmt(nextRemind)} ko.`,
+    snooze: 'Theek hai. Hum 2 din baad dobara yaad dilayenge.',
+    health: 'Dhanyavaad. Ye sawal hamare pharmacist Anil ko bhej diya hai, wo jald reply ya call karenge. Yahan hum medical salah nahi de sakte.',
+  },
+};
+
+// ---------- tiny chat engine ----------
+let lang = 'en', scene = 0, run = 0;
+const main = document.getElementById('main');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const wait = ms => new Promise(r => setTimeout(r, reduce ? 0 : ms));
+
+function mount() {
+  main.replaceChildren(document.getElementById('t-chat').content.cloneNode(true));
+  return { chat: main.querySelector('.chat'), panel: main.querySelector('.panel') };
+}
+function makeChat(chat, id) {
+  const live = () => id === run;
+  const add = el => { chat.append(el); chat.scrollTop = chat.scrollHeight; };
+  const node = (cls, html) => { const e = document.createElement('div'); e.className = cls; e.innerHTML = html; return e; };
+  return {
+    live,
+    day: text => add(node('day', text)),
+    async bot(html, time = '10:42') {
+      const t = node('typing', 'typing…'); add(t); await wait(700); t.remove();
+      if (live()) add(node('msg them', `${html}<time>${time}</time>`));
+    },
+    me: (html, time = '10:42') => add(node('msg me', `${html}<time>${time} ✓✓</time>`)),
+    ask(options) {
+      return new Promise(resolve => {
+        const box = node('btns', '');
+        options.forEach(([key, label]) => {
+          const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+          b.onclick = () => { box.querySelectorAll('button').forEach(x => x.disabled = true); b.classList.add('picked'); resolve(key); };
+          box.append(b);
+        });
+        add(box); box.querySelector('button').focus({ preventScroll: true });
+      });
+    },
+  };
+}
+function log(panel, cls, html) {
+  const ul = panel.querySelector('.events'); const li = document.createElement('li');
+  li.className = cls; li.innerHTML = html; ul.append(li);
+}
+function nextBtn(panel, label, to) {
+  const b = document.createElement('button'); b.className = 'next'; b.type = 'button'; b.textContent = label;
+  b.onclick = () => go(to); panel.append(b);
+}
+
+// ---------- scenes ----------
+const scenes = [
+  async function without(id) {
+    main.innerHTML = `<div class="panel">
+      <h2>Rajesh buys his BP and sugar medicine from you every month.</h2>
+      <p class="small">Here is what happens today, when nobody reminds him.</p>
+      <ul class="events"></ul><div class="loss" hidden></div></div>`;
+    const panel = main.querySelector('.panel');
+    const steps = [
+      ['', '<b>11 Dec.</b> Rajesh buys a month of medicine from you. ₹1,284.'],
+      ['', '<b>9 Jan.</b> The last tablet. Nobody reminds him.'],
+      ['bad', '<b>10 Jan.</b> He picks up medicine at the chemist near his office.'],
+      ['bad', '<b>Feb, Mar, Apr…</b> He keeps going there. It is closer.'],
+    ];
+    for (const [cls, html] of steps) { await wait(900); if (id !== run) return; log(panel, cls, html); }
+    await wait(700); if (id !== run) return;
+    const loss = panel.querySelector('.loss'); loss.hidden = false;
+    loss.innerHTML = `−₹${(1284 * 12).toLocaleString('en-IN')}<div class="small" style="margin-top:6px">a year, from one patient who simply forgot.</div>`;
+    nextBtn(panel, 'Now see it with reminders →', 1);
+  },
+
+  async function firstOrder(id) {
+    const { chat, panel } = mount(); const c = makeChat(chat, id); const t = T[lang];
+    panel.innerHTML = `<h2>First order: one photo, then a few taps</h2>
+      <p class="small">Tap the buttons in the chat as if you were Rajesh.</p><ul class="events"></ul>`;
+    c.day('11 Dec');
+    c.me(`<div class="rx">Dr. S. Rao, MBBS<i>Patient: Rajesh Kumar, 54</i>Tab Telmisartan 40 · 1-0-0<br>Tab Metformin 500 · 1-0-1<br>Tab Thyroxine 50 · 1-0-0<i>30 days</i></div>`, '10:40');
+    log(panel, '', 'Rajesh sends a photo of his prescription. No app, no form.');
+    await c.bot(t.consent, '10:40'); if (!c.live()) return;
+    await c.ask([['y', t.yes]]); if (!c.live()) return;
+    c.me(t.yes, '10:41'); log(panel, 'good', 'He agrees to reminders. The date is saved.');
+    await c.bot(t.read(lang), '10:41'); if (!c.live()) return;
+    log(panel, '', 'AI read the prescription into a list. Anything unclear is left blank, never guessed.');
+    let a = await c.ask([['ok', t.confirm], ['fix', t.fix]]); if (!c.live()) return;
+    c.me(a === 'ok' ? t.confirm : t.fix, '10:41');
+    log(panel, 'staff', a === 'ok' ? 'Sent to your pharmacist with the original photo.' : 'Sent to your pharmacist to correct, with the original photo.');
+    await wait(900); if (!c.live()) return;
+    log(panel, 'staff', '<b>Anil (pharmacist) approves</b> on his screen. 10:42.');
+    await c.bot(t.pay); if (!c.live()) return;
+    await c.ask([['pay', t.payBtn]]); if (!c.live()) return;
+    c.me(t.paid); log(panel, 'good', 'Paid. The order is packed and sent.');
+    await c.bot(t.sent, '10:45'); if (!c.live()) return;
+    log(panel, 'good', `The system works out he runs out on <b>${fmt(first.last)}</b> and sets a reminder for <b>${fmt(first.remind)}</b>.`);
+    nextBtn(panel, `Jump to ${fmt(first.remind)} →`, 2);
+  },
+
+  async function reminder(id) {
+    const { chat, panel } = mount(); const c = makeChat(chat, id); const t = T[lang];
+    panel.innerHTML = `<h2>${fmt(first.remind)}, 9 am: the reminder goes out by itself</h2>
+      <p class="small">Three days before his medicine runs out. Try any of the three buttons.</p><ul class="events"></ul>`;
+    c.day(fmt(first.remind));
+    await c.bot(t.remind, '09:00'); if (!c.live()) return;
+    log(panel, '', 'Nobody at the store had to remember Rajesh.');
+    const a = await c.ask([['again', t.again], ['later', t.later], ['talk', t.talk]]); if (!c.live()) return;
+    if (a === 'later') {
+      c.me(t.later, '09:12'); await c.bot(t.snooze, '09:12'); if (!c.live()) return;
+      log(panel, '', 'Reminder moved 2 days. After two snoozes, the store gets a "call him" flag.');
+    } else if (a === 'talk') {
+      c.me(t.talk, '09:12'); await c.bot(t.health, '09:12'); if (!c.live()) return;
+      log(panel, 'staff', 'Passed to Anil. The bot never answers health questions itself.');
+    } else {
+      c.me(t.again, '09:12'); log(panel, 'staff', 'Anil re-checks the repeat order.');
+      await c.bot(t.repay, '09:20'); if (!c.live()) return;
+      await c.ask([['pay', t.payBtn]]); if (!c.live()) return;
+      c.me(t.paid, '09:21'); await c.bot(t.resent, '09:21'); if (!c.live()) return;
+      log(panel, 'good', `<b>₹1,284 came back to you</b>, not the chemist near his office. Next reminder ${fmt(nextRemind)}.`);
+    }
+    nextBtn(panel, 'See what the owner sees →', 3);
+  },
+
+  function owner() {
+    const due = [['Rajesh Kumar', 'Telmisartan, Metformin, Thyroxine', 'sent'], ['Meena Reddy', 'Amlodipine', 'sent'], ['Farhan Ali', 'Glimepiride, Atorvastatin', 'sent']];
+    const week = [['Lakshmi Devi', 'Thu'], ['Suresh Goud', 'Fri'], ['Priya Nair', 'Sat'], ['+ 9 more', '']];
+    const late = [['Venkat Rao', '4 days late'], ['Anjali Sharma', '2 days late']];
+    const rows = (a, f) => a.map(f).join('');
+    main.innerHTML = `<div class="owner">
+      <div class="panel"><h2>Your screen at the counter</h2>
+        <p class="small">Reminders send themselves. You only call the people in red.</p>
+        <div class="cols" style="margin-top:12px">
+          <div class="col"><h3>Due today · 3</h3>${rows(due, ([n, m, s]) => `<div class="row"><span>${n}<br><span class="small">${m}</span></span><span class="tag sent">✓ ${s}</span></div>`)}</div>
+          <div class="col"><h3>Due this week · 12</h3>${rows(week, ([n, w]) => `<div class="row"><span>${n}</span><span class="tag">${w}</span></div>`)}<p class="small">About ₹14,000 of repeat orders expected.</p></div>
+          <div class="col alert"><h3>Past due, call them · 2</h3>${rows(late, ([n, w]) => `<div class="row"><span>${n}</span><span class="tag">${w}</span></div>`)}<p class="small">No reply after the reminder. One call saves them.</p></div>
+        </div>
+      </div>
+      <div class="panel"><h2>Your numbers</h2>
+        <p class="small">Put in your own numbers. These are an example, not a promise.</p>
+        <div class="calc">
+          <label>Regular monthly patients<input id="pts" type="number" min="0" value="150" inputmode="numeric"></label>
+          <label>Average monthly bill (₹)<input id="bill" type="number" min="0" value="900" inputmode="numeric"></label>
+          <label>Patients kept who would have left (%)<input id="pct" type="number" min="0" max="100" value="10" inputmode="numeric"></label>
+        </div>
+        <div class="result" aria-live="polite">
+          <div><b id="month">₹0</b><span class="small">kept every month</span></div>
+          <div><b id="year">₹0</b><span class="small">kept every year</span></div>
+        </div>
+        <p class="small">Let's try it with 20 of your regular patients for 30 days and look at the real numbers together.</p>
+      </div></div>`;
+    const inr = n => '₹' + Math.round(n).toLocaleString('en-IN');
+    const calc = () => {
+      const v = id => Math.max(0, Number(document.getElementById(id).value) || 0);
+      const m = v('pts') * v('bill') * Math.min(v('pct'), 100) / 100;
+      document.getElementById('month').textContent = inr(m);
+      document.getElementById('year').textContent = inr(m * 12);
+    };
+    main.querySelectorAll('input').forEach(i => i.addEventListener('input', calc)); calc();
+  },
+];
+
+function go(i) {
+  scene = i; run++;
+  document.querySelectorAll('nav.steps button').forEach((b, k) => b.setAttribute('aria-current', k === i ? 'step' : 'false'));
+  scenes[i](run);
+  if (i > 0) main.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+}
+document.querySelectorAll('nav.steps button').forEach(b => b.onclick = () => go(+b.dataset.scene));
+document.querySelectorAll('.lang button').forEach(b => b.onclick = () => {
+  lang = b.dataset.lang;
+  document.querySelectorAll('.lang button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  if (scene === 1 || scene === 2) go(scene);
+});
+go(0);
+</script>
+</body>
+</html>
