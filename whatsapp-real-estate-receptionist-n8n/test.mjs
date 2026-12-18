@@ -58,6 +58,7 @@ assert.equal(scoreLead({ budget_rupees: 7000000, timeline_months: 2, area_wanted
 assert.equal(scoreLead({ budget_rupees: 3000000, timeline_months: 2, area_wanted: 'Kokapet' }, L, false), 'Warm', 'sold-out 20 L plot does not count');
 assert.equal(scoreLead({ budget_rupees: 7000000, timeline_months: 6 }, L, false), 'Warm');
 assert.equal(scoreLead({}, L, false), 'Cold');
+assert.equal(scoreLead({ budget_rupees: 7000000, timeline_months: 2 }, [{ ...L[0], price_per_sq_yd: '45,000' }], false), 'Hot', 'prices read from Sheets with commas');
 
 // ---- Task 2: prepare the AI request ----
 env = { ...env, WHATSAPP_APP_SECRET: 'secret' };

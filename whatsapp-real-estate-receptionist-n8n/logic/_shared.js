@@ -29,6 +29,7 @@ function parseAi(text) {
 const numbersIn = (text) => (String(text ?? '').match(/\d{1,3}(?:,\d{2,3})+|\d+/g) || [])
   .map((x) => Number(x.replace(/,/g, ''))).filter((n) => n >= 1000);
 
+const priceOf = (l) => Number(String(l.price_per_sq_yd ?? '').replace(/[^\d.]/g, '')) || 0; // Sheets may send "78,000"
 const sizesOf = (l) => String(l.plot_sizes_sq_yd ?? '').split(/[^\d.]+/).filter(Boolean).map(Number);
 const available = (listings) => listings.filter((l) => String(l.status || '').toLowerCase() !== 'sold out');
 
@@ -36,7 +37,7 @@ const available = (listings) => listings.filter((l) => String(l.status || '').to
 function checkReply(reply, listings, customerTexts) {
   const allowed = new Set(customerTexts.flatMap(numbersIn));
   for (const l of listings) {
-    const price = Number(String(l.price_per_sq_yd ?? '').replace(/,/g, ''));
+    const price = priceOf(l);
     allowed.add(price);
     for (const s of sizesOf(l)) { allowed.add(s); allowed.add(Math.round(price * s)); }
   }
@@ -49,7 +50,7 @@ function scoreLead(lead, listings, visitBooked) {
   if (visitBooked) return 'Hot';
   const area = String(lead.area_wanted || '').toLowerCase();
   const pool = available(listings).filter((l) => !area || String(l.area || '').toLowerCase().includes(area));
-  const cheapest = Math.min(...pool.flatMap((l) => sizesOf(l).map((s) => Number(l.price_per_sq_yd) * s)));
+  const cheapest = Math.min(...pool.flatMap((l) => sizesOf(l).map((s) => priceOf(l) * s)));
   const budget = Number(lead.budget_rupees) || 0, months = Number(lead.timeline_months) || 0;
   if (budget && budget >= cheapest && months && months <= 3) return 'Hot';
   return budget || area || months ? 'Warm' : 'Cold';
