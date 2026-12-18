@@ -196,12 +196,12 @@ def order_page(order_id: int):
             raise HTTPException(404)
         prev = con.execute("SELECT * FROM items WHERE customer_id = ? AND status = 'reorder'", (o["customer_id"],)).fetchall()
     rows = [dict(drug=i["drug"], qty=i["qty"], dose=i["dose"] or "", days="" if i["dose"] else (i["days_supply"] or ""))
-            for i in prev] + [dict(drug="", qty="", dose="", days="")] * 4
+            for i in prev] + [dict(drug="", qty="", dose="", days="")] * (2 if prev else 4)
     fields = "".join(
         f"<div class=row><label style='flex:3'>Medicine<input name=drug_{n} value='{escape(str(r['drug']))}'></label>"
         f"<label style='flex:1'>Qty<input name=qty_{n} inputmode=numeric value='{r['qty']}'></label>"
         f"<label style='flex:1'>Dose<input name=dose_{n} placeholder='1-0-1' value='{escape(str(r['dose']))}'></label>"
-        f"<label style='flex:1'>Days (only if no dose)<input name=days_{n} inputmode=numeric value='{r['days']}'></label></div>"
+        f"<label style='flex:1'>Days<input name=days_{n} inputmode=numeric placeholder='if no dose' value='{r['days']}'></label></div>"
         for n, r in enumerate(rows))
     photo = f"<img src='/media/{order_id}' alt='Prescription photo'>" if o["media_id"] else \
         "<p class=muted>Repeat order from a reminder. Check it against their last prescription.</p>"

@@ -5,6 +5,34 @@ A working version of the [clickable demo](../whatsapp-reminder-demo/). A medical
 **Step 1 (this folder):** WhatsApp in and out, consent, the pharmacist's page, the refill math, the 9 am reminder check, snooze, follow-up, STOP, and health questions passed to a person.
 **Step 2 (next):** AI reads the prescription photo and fills in the medicine list for the pharmacist.
 
+## Tested on real WhatsApp (18 Dec 2026)
+
+Run on a laptop with Meta's free test number and my own phone:
+
+- [x] Meta's webhook check passes, and fake (unsigned) calls are refused
+- [x] "hi" → the consent message with a **Yes, I agree** button
+- [x] Tapping it → the bot asks for a prescription photo
+- [x] The photo → a new order on the store page, with the photo loaded from WhatsApp
+- [x] The pharmacist approves → the customer gets the total and their reminder date
+- [x] The 9 am check → the reminder with **Yes, send / In 2 days / Talk to pharmacist**
+- [x] **Yes, send** → a repeat order waiting for the pharmacist
+
+Covered by the tests but not yet tried on a real phone: approving the repeat order, snooze, follow-up, STOP, health questions, and template reminders after 24 hours.
+
+### Screenshots (made-up customers)
+
+The store's page: orders to check, people to call, and what is due.
+
+![Store page](docs/store-page.jpg)
+
+The pharmacist checks a repeat order. The last order's medicines are filled in.
+
+![Checking an order](docs/check-order.jpg)
+
+What the customer sees on WhatsApp (from the [clickable demo](https://harshith-refill-demo.vercel.app)).
+
+![Refill reminder on WhatsApp](docs/reminder.jpg)
+
 ## How it works
 
 1. A customer messages the store's WhatsApp number. The bot asks if it may send reminders (**Yes, I agree**).
@@ -25,6 +53,8 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 cp .env.example .env
 ```
+
+In `.env`, put quotes around values with spaces, like `STORE_NAME="Sharma Medicos"`.
 
 ### 1. Get a WhatsApp test number (free)
 
@@ -62,6 +92,17 @@ Copy the `https://….trycloudflare.com` address it prints. In Meta, go to **Wha
 1. From your phone, send "hi" to the test number. Tap **Yes, I agree**, then send any photo.
 2. On http://localhost:8000, open it, add a medicine (for example `Telmisartan 40 mg`, qty `30`, dose `1-0-0`), a total and **Approve**. Your phone gets the message.
 3. Under **Test the 9 am check**, pick a date on or after the reminder date and press **Run it now**. Your phone gets the reminder with buttons.
+
+### 5. If messages do not arrive
+
+Two Meta steps that are easy to miss:
+- **Publish the app** (left menu → Publish). While it is unpublished, Meta only sends test webhooks from the dashboard, not real messages. It asks for a privacy policy URL.
+- **Link the WhatsApp account to the app** once. Copy the *WhatsApp Business Account ID* from API Setup, then:
+  ```bash
+  set -a; source .env; set +a
+  curl -X POST "https://graph.facebook.com/v26.0/<WABA_ID>/subscribed_apps" -H "Authorization: Bearer $WHATSAPP_TOKEN"
+  ```
+  It should print `{"success":true}`.
 
 ## Before a real store uses it
 
