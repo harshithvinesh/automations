@@ -14,13 +14,15 @@ let n = 0;
 const node = (name, type, typeVersion, parameters, extra = {}) =>
   ({ id: `n${++n}`, name, type, typeVersion, position: [0, 0], parameters, ...extra });
 const code = (name, jsCode) => node(name, 'n8n-nodes-base.code', 2, { jsCode });
+// Google Sheets sometimes times out; one timeout at 9 am would skip a whole day of reminders.
+const RETRY = { retryOnFail: true, maxTries: 3, waitBetweenTries: 5000 };
 const read = (tab) => node(`Read ${tab.toLowerCase()}`, 'n8n-nodes-base.googleSheets', 4.7,
   { operation: 'read', documentId: SHEET, sheetName: { __rl: true, value: tab, mode: 'name' }, options: {} },
-  { credentials: GOOGLE, executeOnce: true, alwaysOutputData: true });
+  { credentials: GOOGLE, executeOnce: true, alwaysOutputData: true, ...RETRY });
 const upsert = (tab, key) => node(`Save ${tab}`, 'n8n-nodes-base.googleSheets', 4.7, {
   operation: key ? 'appendOrUpdate' : 'append', documentId: SHEET, sheetName: { __rl: true, value: tab, mode: 'name' },
   columns: { mappingMode: 'autoMapInputData', value: {}, matchingColumns: key ? [key] : [], schema: [] }, options: {},
-}, { credentials: GOOGLE });
+}, { credentials: GOOGLE, ...(key ? RETRY : {}) }); // update-or-add is safe to repeat; a plain add could duplicate a row
 const send = () => node('Send WhatsApp', 'n8n-nodes-base.httpRequest', 4.3, {
   method: 'POST', url: `=${GRAPH}/{{ $env.WHATSAPP_PHONE_NUMBER_ID }}/messages`,
   authentication: 'genericCredentialType', genericAuthType: 'httpHeaderAuth',
