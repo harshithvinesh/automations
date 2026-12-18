@@ -25,23 +25,38 @@ function parseAi(text) {
   } catch (e) { return null; }
 }
 
-// Amounts of 1,000 or more, with Indian (60,00,000) or western (6,000,000) commas.
-const numbersIn = (text) => (String(text ?? '').match(/\d{1,3}(?:,\d{2,3})+|\d+/g) || [])
-  .map((x) => Number(x.replace(/,/g, ''))).filter((n) => n >= 1000);
+// Amounts in a reply or message, with how precisely they were written: "₹45,000" (exact), "67.5 lakhs" (to ₹10,000), "₹1.2 Cr" (to ₹10 L).
+// Dates are removed first so "2026-12-20" isn't read as ₹2,026.
+const UNITS = [[/^(crores?|cr|కోట్లు|కోటి|करोड़)$/i, 1e7], [/^(lakhs?|lacs?|l|లక్షలు|లక్షల|లక్ష|लाख)$/i, 1e5], [/^k$/i, 1e3]];
+function amountsIn(text) {
+  let s = String(text ?? '').replace(/\d{4}-\d{2}-\d{2}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}/g, ' ');
+  const found = [];
+  s = s.replace(/(\d+(?:\.\d+)?)\s*(crores?|cr|lakhs?|lacs?|l|k|కోట్లు|కోటి|లక్షలు|లక్షల|లక్ష|करोड़|लाख)(?![a-z])/gi, (m, n, u) => {
+    const unit = UNITS.find(([re]) => re.test(u))[1];
+    const decimals = (n.split('.')[1] || '').length;
+    found.push({ value: Math.round(Number(n) * unit), step: unit / 10 ** decimals });
+    return ' ';
+  });
+  for (const x of s.match(/\d{1,3}(?:,\d{2,3})+|\d+/g) || []) found.push({ value: Number(x.replace(/,/g, '')), step: 1 });
+  return found.filter((a) => a.value >= 1000);
+}
+const numbersIn = (text) => amountsIn(text).map((a) => a.value);
 
 const priceOf = (l) => Number(String(l.price_per_sq_yd ?? '').replace(/[^\d.]/g, '')) || 0; // Sheets may send "78,000"
 const sizesOf = (l) => String(l.plot_sizes_sq_yd ?? '').split(/[^\d.]+/).filter(Boolean).map(Number);
 const available = (listings) => listings.filter((l) => String(l.status || '').toLowerCase() !== 'sold out');
 
 // Never invent a price: every amount must come from the sheet (a price, a size, or price × size) or from the customer.
+// A rounded amount ("₹1.2 Cr") passes if it rounds from a real one, within 5% at most.
 function checkReply(reply, listings, customerTexts) {
-  const allowed = new Set(customerTexts.flatMap(numbersIn));
+  const allowed = customerTexts.flatMap(numbersIn);
   for (const l of listings) {
     const price = priceOf(l);
-    allowed.add(price);
-    for (const s of sizesOf(l)) { allowed.add(s); allowed.add(Math.round(price * s)); }
+    allowed.push(price);
+    for (const s of sizesOf(l)) allowed.push(s, Math.round(price * s));
   }
-  const bad = numbersIn(reply).filter((n) => !allowed.has(n));
+  const bad = amountsIn(reply).filter((a) => !allowed.some((v) => Math.abs(v - a.value) <= Math.min(a.step / 2, a.value * 0.05)))
+    .map((a) => a.value);
   return { ok: bad.length === 0, bad };
 }
 

@@ -37,6 +37,11 @@ for (let i = 0; i < inputs.length; i++) {
       reply = CONFIRM;
       events.push(`Reply held back: ₹${check.bad.map((n) => n.toLocaleString('en-IN')).join(', ₹')} is not in Listings`);
     }
+    const soldOut = listings.filter((l) => !available([l]).length && reply.toLowerCase().includes(String(l.project).toLowerCase()));
+    if (soldOut.length && !/sold/i.test(reply)) {
+      reply = CONFIRM;
+      events.push(`Reply held back: it mentions ${soldOut.map((l) => l.project).join(', ')}, which is sold out`);
+    }
     if (a.intent === 'book_visit' && a.visit) {
       const l = byName(a.visit.project);
       const day = String(a.visit.day || '');

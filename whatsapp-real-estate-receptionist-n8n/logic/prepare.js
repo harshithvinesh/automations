@@ -45,6 +45,7 @@ for (let i = 0; i < msgs.length; i++) {
   }
   if (lead.opted_out === 'yes' && word !== 'START') { outItems.push({ json: { ...base, text: body } }); continue; }
   if (word === 'START') lead.opted_out = '';
+  if (msg.type === 'reaction') { outItems.push({ json: { ...base, text: `[reaction ${msg.reaction?.emoji || ''}]` } }); continue; } // a 👍 needs no reply
   if (!body && msg.type !== 'audio') {
     outItems.push({ json: { ...base, text: `[${msg.type}]`, direct: 'Thanks! Could you type what you are looking for? Area, budget or plot size helps.' } });
     continue;

@@ -60,6 +60,16 @@ assert.equal(scoreLead({ budget_rupees: 7000000, timeline_months: 6 }, L, false)
 assert.equal(scoreLead({}, L, false), 'Cold');
 assert.equal(scoreLead({ budget_rupees: 7000000, timeline_months: 2 }, [{ ...L[0], price_per_sq_yd: '45,000' }], false), 'Hot', 'prices read from Sheets with commas');
 
+// ---- final review fixes ----
+assert.equal(checkReply('Booked for 2026-12-20, 11 am. See you on 20-12-2026!', L, []).ok, true, 'dates are not prices');
+assert.deepEqual(numbersIn('₹1.2 Cr, 80 lakhs, 45k, 67.5 లక్షలు, 50 लाख'), [12000000, 8000000, 45000, 6750000, 5000000]);
+assert.equal(checkReply('A 150 sq yd plot at Green Meadows is about ₹67.5 lakhs', L, []).ok, true, 'lakh totals from the sheet pass');
+assert.equal(checkReply('200 sq yd comes to ₹90 L', L, []).ok, true);
+assert.equal(checkReply('Green Meadows 267 sq yd: ₹1.2 Cr', L, []).ok, true, '45000×267 = 1.2 Cr, rounded like the AI does');
+assert.equal(checkReply('Plots start at just ₹15 lakhs!', L, []).ok, false, 'made-up lakh prices are caught');
+assert.equal(checkReply('Green Meadows 150 sq yd ధర 1.71 కోట్లు', L, []).ok, false, 'made-up crore prices are caught (Telugu)');
+assert.equal(checkReply('आपका 80 लाख बजट ठीक है', L, ['budget 80 lakhs']).ok, true, 'the customer\'s own lakh budget passes');
+
 // ---- Task 2: prepare the AI request ----
 env = { ...env, WHATSAPP_APP_SECRET: 'secret' };
 sheet.Listings.push(...L);
@@ -210,6 +220,23 @@ for (const bad of [{ error: { message: 'timeout' } }, ai('sorry, cannot help')])
   const textOnly = p.filter((x) => !x.json.skip);
   const o = await run('answer', { Prepare: textOnly, $input: [{ json: ai({ reply: 'Kokapet starts at ₹45,000.', language: 'en', lead: lead0, intent: 'question', visit: null }) }] });
   assert.deepEqual(o[0].json.messages.map((m) => m.to), ['919900000003'], 'replies are paired with the right customer');
+}
+
+{
+  const [p] = await prepare(await arrive({ type: 'reaction', reaction: { emoji: '👍' } }));
+  assert.equal(p.json.skip, true);
+  assert.equal(p.json.direct, '', 'a 👍 reaction gets no reply');
+  const [v] = await prepare(await arrive({ type: 'audio', audio: { id: '55' } }));
+  const [w] = await run('add-voice', { Prepare: [v], $input: [{ json: { error: { message: 'token expired' } } }] });
+  assert.ok(!JSON.stringify(w.json.gemini).includes('inlineData'));
+  assert.match(w.json.gemini.contents.at(-1).parts[0].text, /could not be downloaded/, 'a failed voice download still gets a reply');
+}
+{
+  const o = await answer(await ask('any plots in Kokapet?'), [ai({ reply: 'Old Banyan in Kokapet is a great fit for you!', language: 'en', lead: lead0, intent: 'question', visit: null })]);
+  assert.match(toCustomer(o)[0], /Ravi will confirm/, 'a sold-out project offered in a reply is held back');
+  assert.match(toAgent(o)[0], /mentions Old Banyan, which is sold out/);
+  const ok = await answer(await ask('Old Banyan?'), [ai({ reply: 'Sorry, Old Banyan is sold out. Green Meadows is close by.', language: 'en', lead: lead0, intent: 'question', visit: null })]);
+  assert.match(toCustomer(ok)[0], /sold out/, 'saying it is sold out is fine');
 }
 
 console.log('all checks passed');

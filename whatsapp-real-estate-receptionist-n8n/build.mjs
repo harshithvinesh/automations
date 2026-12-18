@@ -21,7 +21,8 @@ const read = (tab) => node(`Read ${tab.toLowerCase()}`, 'n8n-nodes-base.googleSh
   { credentials: GOOGLE, executeOnce: true, alwaysOutputData: true, ...RETRY });
 const upsert = (tab, key) => node(`Save ${tab}`, 'n8n-nodes-base.googleSheets', 4.7, {
   operation: key ? 'appendOrUpdate' : 'append', documentId: SHEET, sheetName: { __rl: true, value: tab, mode: 'name' },
-  columns: { mappingMode: 'autoMapInputData', value: {}, matchingColumns: key ? [key] : [], schema: [] }, options: {},
+  columns: { mappingMode: 'autoMapInputData', value: {}, matchingColumns: key ? [key] : [], schema: [] },
+  options: { cellFormat: 'RAW' }, // customer text like "=..." or "+91 ..." must stay text, never a formula
 }, { credentials: GOOGLE, ...(key ? RETRY : {}) }); // update-or-add is safe to repeat; a plain add could duplicate a row
 const send = () => node('Send WhatsApp', 'n8n-nodes-base.httpRequest', 4.3, {
   method: 'POST', url: `=${GRAPH}/{{ $env.WHATSAPP_PHONE_NUMBER_ID }}/messages`,
@@ -87,11 +88,11 @@ const nodes = [
   ifNode('Voice note?', '={{ $json.mediaId }}', { type: 'string', operation: 'notEmpty' }),
   node('Ask Meta for the voice note', 'n8n-nodes-base.httpRequest', 4.3, {
     url: `=${GRAPH}/{{ $json.mediaId }}`, authentication: 'genericCredentialType', genericAuthType: 'httpHeaderAuth', options: {},
-  }, { credentials: WA_TOKEN }),
+  }, { credentials: WA_TOKEN, onError: 'continueRegularOutput' }),
   node('Download voice note', 'n8n-nodes-base.httpRequest', 4.3, {
     url: '={{ $json.url }}', authentication: 'genericCredentialType', genericAuthType: 'httpHeaderAuth',
     options: { response: { response: { responseFormat: 'file', outputPropertyName: 'audio' } } },
-  }, { credentials: WA_TOKEN }),
+  }, { credentials: WA_TOKEN, onError: 'continueRegularOutput' }), // a failed download still gets a reply (add-voice.js)
   code('Add voice note', logic('add-voice')),
   node('Ask Gemini', 'n8n-nodes-base.httpRequest', 4.3, {
     method: 'POST', url: '=https://generativelanguage.googleapis.com/v1beta/models/{{ $env.GEMINI_MODEL }}:generateContent',
