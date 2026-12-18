@@ -2,7 +2,31 @@
 
 The same automation as the [Python version](../whatsapp-refill-reminder), built as 3 n8n workflows with a Google Sheet as the store's records. The pharmacist works in the sheet, so there's no separate store page.
 
-**Status:** the logic is tested (`node test.mjs`) and the 3 workflows import into n8n 1.123. It has **not** run end to end on real WhatsApp yet. The Python version has.
+Built by [Harshith Vinesh](https://harshith-vinesh.vercel.app).
+
+## Tested on real WhatsApp (18 Dec 2026)
+
+Run on self-hosted n8n 1.123 with the WhatsApp Cloud API test number, a real phone and a real Google Sheet. Each step below was checked in n8n's execution log.
+
+- [x] Meta's webhook check: the wrong verify token is refused (403), the right one is accepted
+- [x] Messages signed by Meta are accepted; anything unsigned is ignored
+- [x] "hi" → consent message with a **Yes, I agree** button
+- [x] Tapping it saves consent and asks for the prescription photo
+- [x] The photo → new row in **Orders** (status Waiting) and "Got your prescription"
+- [x] The pharmacist opens the photo through the password-protected link
+- [x] An order approved with an empty medicines cell goes back to Waiting, and a "fix medicines" row is added to **To call**
+- [x] Approved with `Metformin 500, 60, 1-0-1` → "Verified by …" with the total; reminder set 3 days before the last dose (60 tablets at 2 a day = 30 days)
+- [x] WhatsApp delivery and read notices are ignored
+
+Covered by `node test.mjs` but not yet tried on a phone: the 9 am reminder buttons, Yes, send (repeat order with leftover days carried over), snoozing twice, STOP and health questions.
+
+**Screenshots** (from the real test; no phone numbers, keys or sheet links shown):
+
+| WhatsApp | n8n |
+|---|---|
+| ![Consent and photo request on WhatsApp](docs/whatsapp-consent.jpg) | ![The 3 workflows active in n8n](docs/n8n-workflows-active.jpg) |
+
+![The Google Sheet's How to use tab](docs/sheet-how-to-use.jpg)
 
 ## How it works
 
