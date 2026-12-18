@@ -28,6 +28,15 @@ Covered by `node test.mjs` but not yet tried on a phone: the 9 am reminder butto
 
 ![The Google Sheet's How to use tab](docs/sheet-how-to-use.jpg)
 
+**The 3 workflows in n8n:**
+
+1. Incoming WhatsApp: Meta's webhook check, incoming messages, and the pharmacist's photo link
+   ![Workflow 1: Incoming WhatsApp](docs/workflow-1-incoming-whatsapp.jpg)
+2. Pharmacist approvals: every minute, reads Approved or Rejected orders from the sheet
+   ![Workflow 2: Pharmacist approvals](docs/workflow-2-pharmacist-approvals.jpg)
+3. 9 am reminders: reminders, follow-ups and "call these people"
+   ![Workflow 3: 9 am reminders](docs/workflow-3-daily-reminders.jpg)
+
 ## How it works
 
 | Workflow | Starts when | What it does |
