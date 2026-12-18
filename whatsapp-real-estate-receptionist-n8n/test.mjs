@@ -113,4 +113,97 @@ sheet.Chats.push(
   assert.equal(again.length, 0, 'duplicate ignored');
 }
 
+// ---- Task 3: check the answer, book visits, alert the agent ----
+// Answer gets each item either straight from Prepare (skip) or as Gemini's HTTP response; it finds its Prepare item by index.
+async function answer(prepared, aiAnswers) {
+  const res = await run('answer', { Prepare: prepared, $input: aiAnswers.length ? aiAnswers.map((a) => ({ json: a })) : prepared });
+  const o = res[0].json;
+  for (const r of o.leads) {
+    const i = sheet.Leads.findIndex((x) => String(x.phone) === String(r.phone));
+    if (i >= 0) Object.assign(sheet.Leads[i], r); else sheet.Leads.push(r);
+  }
+  sheet.Chats.push(...o.chats); sheet.Visits.push(...o.visits);
+  return o;
+}
+const ai = (j) => ({ candidates: [{ content: { parts: [{ text: typeof j === 'string' ? j : JSON.stringify(j) }] } }] });
+const toCustomer = (o) => o.messages.filter((m) => m.to === phone).map((m) => m.text.body);
+const toAgent = (o) => o.messages.filter((m) => m.to === env.AGENT_PHONE).map((m) => m.text.body);
+const ask = async (text) => prepare(await arrive({ type: 'text', text: { body: text } }));
+const lead0 = { name: 'Anil', area_wanted: 'Kokapet', budget_rupees: null, plot_size_sq_yd: null, timeline_months: null, funding: '' };
+sheet.Chats.length = 0;
+{
+  const chatsBefore = sheet.Chats.length;
+  const o = await answer(await ask('Kokapet plot rate?'), [ai({ reply: 'Green Meadows in Kokapet is ₹45,000 per sq yd. What budget do you have in mind?', language: 'en', lead: lead0, intent: 'question', visit: null })]);
+  assert.deepEqual(toCustomer(o), ['Green Meadows in Kokapet is ₹45,000 per sq yd. What budget do you have in mind?']);
+  assert.equal(sheet.Chats.length - chatsBefore, 2);
+  assert.deepEqual(sheet.Chats.slice(-2).map((c) => c.from), ['customer', 'bot']);
+  const l = sheet.Leads.find((x) => x.phone === phone);
+  assert.equal(l.area_wanted, 'Kokapet'); assert.equal(l.score, 'Warm'); assert.equal(l.name, 'Anil');
+  assert.deepEqual(toAgent(o), [], 'a warm question does not bother the agent');
+}
+{
+  const o = await answer(await ask('budget 70 lakhs, buying in 2 months'), [ai({ reply: 'Great, a 150 sq yd plot fits that budget.', language: 'en', lead: { ...lead0, budget_rupees: 7000000, timeline_months: 2 }, intent: 'question', visit: null })]);
+  assert.equal(sheet.Leads.find((x) => x.phone === phone).score, 'Hot');
+  assert.equal(toAgent(o).length, 1);
+  assert.match(toAgent(o)[0], /^🔥 Hot lead: Anil/);
+  assert.match(toAgent(o)[0], /Kokapet · ₹70 L · 2 months/);
+  const again = await answer(await ask('ok'), [ai({ reply: 'Shall I book a visit?', language: 'en', lead: lead0, intent: 'question', visit: null })]);
+  assert.deepEqual(toAgent(again), [], 'the agent hears about a hot lead once');
+  assert.equal(sheet.Leads.find((x) => x.phone === phone).budget_rupees, 7000000, 'empty AI fields keep what we knew');
+}
+{
+  const o = await answer(await ask('Sunday 11 am Green Meadows'), [ai({ reply: 'Booked! Sunday 20 Dec, 11 am at Green Meadows.', language: 'en', lead: lead0, intent: 'book_visit', visit: { project: 'green meadows', day: '2026-12-20', time: '11 am' } })]);
+  assert.deepEqual(sheet.Visits.at(-1), { phone, name: 'Anil', project: 'Green Meadows', day: '2026-12-20', time: '11 am', booked_at: '2026-12-18T06:00:00.000Z', status: 'booked' });
+  assert.match(toAgent(o)[0], /Visit booked: Green Meadows, 2026-12-20, 11 am/);
+}
+{
+  const visits = sheet.Visits.length;
+  const o = await answer(await ask('Old Banyan visit tomorrow'), [ai({ reply: 'Booked Old Banyan tomorrow 10 am!', language: 'en', lead: lead0, intent: 'book_visit', visit: { project: 'Old Banyan', day: '2026-12-19', time: '10 am' } })]);
+  assert.equal(sheet.Visits.length, visits, 'sold-out visit blocked');
+  assert.match(toCustomer(o)[0], /Ravi will confirm/);
+  assert.match(toAgent(o)[0], /Visit not booked: Old Banyan is sold out/);
+  const past = await answer(await ask('yesterday?'), [ai({ reply: 'Booked for yesterday', language: 'en', lead: lead0, intent: 'book_visit', visit: { project: 'Green Meadows', day: '2026-12-17', time: '10 am' } })]);
+  assert.equal(sheet.Visits.length, visits, 'a visit in the past is not booked');
+  assert.match(toAgent(past)[0], /Visit not booked/);
+}
+{
+  const o = await answer(await ask('any discount?'), [ai({ reply: 'For you, only ₹39,000 per sq yd!', language: 'en', lead: lead0, intent: 'question', visit: null })]);
+  assert.match(toCustomer(o)[0], /Ravi will confirm the exact details/);
+  assert.match(toAgent(o)[0], /Reply held back: ₹39,000 is not in Listings/);
+  assert.equal(sheet.Chats.at(-1).text, toCustomer(o)[0], 'the chat records what was really sent');
+}
+for (const bad of [{ error: { message: 'timeout' } }, ai('sorry, cannot help')]) {
+  const o = await answer(await ask('hello'), [bad]);
+  assert.deepEqual(toCustomer(o), ['Thanks! Ravi from Greenfield Plots (demo) will reply shortly.']);
+  assert.match(toAgent(o)[0], /AI unavailable/);
+}
+{
+  const o = await answer(await ask('can I talk to someone'), [ai({ reply: 'Sure, Ravi will call you.', language: 'en', lead: lead0, intent: 'human', visit: null })]);
+  assert.match(toAgent(o)[0], /Wants to talk to a person/);
+  assert.equal(sheet.Leads.find((x) => x.phone === phone).handed_over, 'yes');
+}
+{
+  const o = await answer(await ask('tell me everything'), [ai({ reply: 'x'.repeat(5000), language: 'en', lead: lead0, intent: 'question', visit: null })]);
+  assert.equal(toCustomer(o)[0].length, 4000);
+}
+{
+  const o = await answer(await ask('STOP'), []);
+  assert.match(toCustomer(o)[0], /won't message you/);
+  assert.equal(sheet.Leads.find((x) => x.phone === phone).opted_out, 'yes');
+  const silent = await answer(await ask('hello?'), []);
+  assert.deepEqual(silent.messages, [], 'nothing is sent to an opted-out customer');
+  await answer(await ask('START'), [ai({ reply: 'Welcome back!', language: 'en', lead: lead0, intent: 'other', visit: null })]);
+  assert.equal(sheet.Leads.find((x) => x.phone === phone).opted_out, '');
+}
+{
+  // Two messages in one call: a skipped sticker and a text. Each reply must go to its own customer.
+  const a = await arrive({ type: 'sticker', sticker: { id: '1' } });
+  const b = await arrive({ type: 'text', text: { body: 'price?' } });
+  b[0].json.msg.from = '919900000003';
+  const p = await prepare([...a, ...b]);
+  const textOnly = p.filter((x) => !x.json.skip);
+  const o = await run('answer', { Prepare: textOnly, $input: [{ json: ai({ reply: 'Kokapet starts at ₹45,000.', language: 'en', lead: lead0, intent: 'question', visit: null }) }] });
+  assert.deepEqual(o[0].json.messages.map((m) => m.to), ['919900000003'], 'replies are paired with the right customer');
+}
+
 console.log('all checks passed');
